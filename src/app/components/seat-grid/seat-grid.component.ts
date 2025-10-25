@@ -13,13 +13,20 @@ import { Seat } from '../../models/seat.model';
         @for (seat of seats; track seat.id) {
           <button
             (click)="onSeatClick(seat)"
-            [disabled]="seat.status === 'occupied' || isAdmin"
+            [disabled]="!isAdmin && seat.status === 'occupied'"
             [class]="getSeatClass(seat)"
             class="seat-button w-12 h-12 rounded-lg border-2 transition-all duration-200 font-semibold text-xs flex flex-col items-center justify-center p-1"
             [title]="getSeatTitle(seat)">
             <span class="text-[10px]">{{ seat.row }}-{{ seat.column }}</span>
-            @if (seat.status === 'occupied' && seat.guestName) {
-              <span class="text-[8px] truncate w-full text-center mt-0.5">{{ seat.guestName }}</span>
+            @if (seat.status === 'occupied' && (seat.memberName || seat.guestName)) {
+              <span class="text-[8px] truncate w-full text-center mt-0.5">
+                {{ seat.memberName || seat.guestName }}
+              </span>
+            }
+            @if (seat.status === 'occupied' && seat.assignmentType) {
+              <span class="text-[6px] opacity-75">
+                {{ seat.assignmentType === 'member' ? '👤' : '👥' }}
+              </span>
             }
           </button>
         }
@@ -45,7 +52,9 @@ export class SeatGridComponent {
   @Output() seatSelected = new EventEmitter<Seat>();
 
   onSeatClick(seat: Seat) {
-    if (seat.status === 'available' && !this.isAdmin) {
+    // Emit for both available and occupied seats when in admin mode
+    // Only emit for available seats when in guest mode
+    if (this.isAdmin || seat.status === 'available') {
       this.seatSelected.emit(seat);
     }
   }
@@ -56,7 +65,18 @@ export class SeatGridComponent {
     if (seat.status === 'available') {
       baseClasses.push('bg-green-500 text-white border-green-600 hover:bg-green-600');
     } else if (seat.status === 'occupied') {
-      baseClasses.push('bg-red-500 text-white border-red-600 opacity-60');
+      // Blue for members, Red for guests
+      if (seat.assignmentType === 'member') {
+        baseClasses.push('bg-blue-500 text-white border-blue-600');
+      } else {
+        baseClasses.push('bg-red-500 text-white border-red-600');
+      }
+      // Add hover effect for admin
+      if (this.isAdmin) {
+        baseClasses.push('hover:opacity-80');
+      } else {
+        baseClasses.push('opacity-60');
+      }
     }
     
     return baseClasses.join(' ');
@@ -64,8 +84,12 @@ export class SeatGridComponent {
 
   getSeatTitle(seat: Seat): string {
     let title = `Row ${seat.row}, Col ${seat.column} - ${seat.status}`;
-    if (seat.status === 'occupied' && seat.guestName) {
-      title += ` (${seat.guestName})`;
+    if (seat.status === 'occupied') {
+      if (seat.memberName) {
+        title += ` (Member: ${seat.memberName})`;
+      } else if (seat.guestName) {
+        title += ` (Guest: ${seat.guestName})`;
+      }
     }
     return title;
   }

@@ -1,14 +1,15 @@
 import { Component, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { SeatingService } from '../../services/seating.service';
-import { SeatingLayout, Guest, Seat } from '../../models/seat.model';
+import { SeatingLayout, Guest, Seat, Event } from '../../models/seat.model';
 import { SeatGridComponent } from '../seat-grid/seat-grid.component';
 import { GuestRegistrationComponent } from '../guest-registration/guest-registration.component';
 
 @Component({
   selector: 'app-guest-view',
   standalone: true,
-  imports: [CommonModule, SeatGridComponent, GuestRegistrationComponent],
+  imports: [CommonModule, FormsModule, SeatGridComponent, GuestRegistrationComponent],
   template: `
     <div class="min-h-screen bg-gradient-to-br from-blue-50 to-purple-50 p-6">
       <div class="max-w-7xl mx-auto">
@@ -17,6 +18,56 @@ import { GuestRegistrationComponent } from '../guest-registration/guest-registra
           <p class="text-lg text-gray-600">Select your seat for the event</p>
         </div>
 
+        <!-- Event Selector -->
+        <div class="max-w-2xl mx-auto mb-8">
+          <div class="bg-white rounded-lg shadow-lg p-6">
+            <label class="block text-sm font-semibold text-gray-700 mb-3">Select Event:</label>
+            <select 
+              [(ngModel)]="currentEventId" 
+              (change)="onEventChange()"
+              class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-lg"
+            >
+              <option [value]="null">Select an event...</option>
+              @for (event of events(); track event.id) {
+                <option [value]="event.id">
+                  {{ event.name }} - {{ formatEventDate(event.date) }} at {{ event.time }}
+                </option>
+              }
+            </select>
+            @if (currentEventId() && selectedEvent()) {
+              <div [class]="selectedEvent()!.status === 'completed' || selectedEvent()!.status === 'cancelled' ? 'bg-gray-50 border-gray-300' : 'bg-blue-50 border-blue-200'" class="mt-4 p-4 rounded-lg border">
+                <div class="flex justify-between items-start">
+                  <h3 [class]="selectedEvent()!.status === 'completed' || selectedEvent()!.status === 'cancelled' ? 'text-gray-900' : 'text-blue-900'" class="font-bold mb-2">{{ selectedEvent()!.name }}</h3>
+                  <span [class]="getEventStatusBadgeClass(selectedEvent()!.status)" class="px-2 py-1 rounded text-xs font-semibold capitalize">
+                    {{ selectedEvent()!.status }}
+                  </span>
+                </div>
+                <div [class]="selectedEvent()!.status === 'completed' || selectedEvent()!.status === 'cancelled' ? 'text-gray-600' : 'text-blue-700'" class="text-sm space-y-1">
+                  <div>📅 {{ formatEventDate(selectedEvent()!.date) }}</div>
+                  <div>🕒 {{ selectedEvent()!.time }}</div>
+                  @if (selectedEvent()!.status === 'completed' || selectedEvent()!.status === 'cancelled') {
+                    <div class="mt-3 p-2 bg-yellow-100 border border-yellow-300 rounded text-yellow-800 text-xs">
+                      ⚠️ This event is {{ selectedEvent()!.status }}. Seat registration is closed.
+                    </div>
+                  }
+                  @if (selectedEvent()!.imageUrl) {
+                    <img [src]="selectedEvent()!.imageUrl" [alt]="selectedEvent()!.name" class="mt-3 w-full h-32 object-cover rounded-lg">
+                  }
+                </div>
+              </div>
+            }
+          </div>
+        </div>
+
+        @if (!currentEventId()) {
+          <div class="max-w-2xl mx-auto bg-yellow-50 border-2 border-yellow-300 rounded-lg p-8 text-center">
+            <span class="text-5xl mb-4 block">📅</span>
+            <p class="text-xl text-gray-700 mb-2">Please select an event to view seating</p>
+            <p class="text-sm text-gray-600">Choose an event from the dropdown above to continue.</p>
+          </div>
+        }
+
+        @if (currentEventId()) {
         @if (showRegistration()) {
           <div class="mb-8">
             <app-guest-registration
@@ -98,6 +149,7 @@ import { GuestRegistrationComponent } from '../guest-registration/guest-registra
             <p class="text-sm text-gray-600 mb-4">Please complete your registration to confirm this seat.</p>
           </div>
         }
+        }
       </div>
     </div>
   `,
@@ -110,17 +162,53 @@ export class GuestViewComponent implements OnInit {
   selectedSection = signal<string>('');
   showRegistration = signal(false);
   message = signal<{ text: string; type: 'success' | 'info' } | null>(null);
+  
+  events = signal<Event[]>([]);
+  currentEventId = signal<string | null>(null);
+  selectedEvent = signal<Event | null>(null);
 
   constructor(private seatingService: SeatingService) {}
 
   ngOnInit() {
-    this.loadLayouts();
+    this.loadEvents();
+  }
+
+  async loadEvents() {
+    try {
+      const allEvents = await this.seatingService.getEvents();
+      // Filter to show only upcoming and ongoing events
+      const activeEvents = allEvents.filter(e => 
+        e.status === 'upcoming' || e.status === 'ongoing'
+      );
+      this.events.set(activeEvents);
+    } catch (error) {
+      console.error('Error loading events:', error);
+    }
+  }
+
+  async onEventChange() {
+    const eventId = this.currentEventId();
+    if (eventId) {
+      const event = this.events().find(e => e.id === eventId);
+      this.selectedEvent.set(event || null);
+      await this.loadLayouts();
+    } else {
+      this.selectedEvent.set(null);
+      this.leftLayout.set(null);
+      this.rightLayout.set(null);
+    }
   }
 
   async loadLayouts() {
     try {
-      const left = await this.seatingService.getSeatingLayoutBySection('left');
-      const right = await this.seatingService.getSeatingLayoutBySection('right');
+      if (!this.currentEventId()) {
+        this.leftLayout.set(null);
+        this.rightLayout.set(null);
+        return;
+      }
+
+      const left = await this.seatingService.getSeatingLayoutByEventAndSection(this.currentEventId()!, 'left');
+      const right = await this.seatingService.getSeatingLayoutByEventAndSection(this.currentEventId()!, 'right');
       
       this.leftLayout.set(left);
       this.rightLayout.set(right);
@@ -129,7 +217,33 @@ export class GuestViewComponent implements OnInit {
     }
   }
 
+  formatEventDate(timestamp: any): string {
+    if (!timestamp) return '';
+    const date = timestamp.toDate ? timestamp.toDate() : new Date(timestamp);
+    return date.toLocaleDateString('en-US', { 
+      month: 'short', 
+      day: 'numeric', 
+      year: 'numeric' 
+    });
+  }
+
+  getEventStatusBadgeClass(status: string): string {
+    switch (status) {
+      case 'upcoming': return 'bg-blue-100 text-blue-800';
+      case 'ongoing': return 'bg-green-100 text-green-800';
+      case 'completed': return 'bg-gray-100 text-gray-800';
+      case 'cancelled': return 'bg-red-100 text-red-800';
+      default: return 'bg-gray-100 text-gray-800';
+    }
+  }
+
   onSeatSelected(seat: Seat, section: string) {
+    // Check if event is completed or cancelled
+    if (this.selectedEvent()?.status === 'completed' || this.selectedEvent()?.status === 'cancelled') {
+      this.showMessage('This event is no longer accepting registrations.', 'info');
+      return;
+    }
+
     this.selectedSeat.set(seat);
     this.selectedSection.set(section);
     this.showRegistration.set(true);
