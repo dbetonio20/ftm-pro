@@ -1,0 +1,88 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Helper function - check if user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    // ========================================
+    // Seating Layouts Collection
+    // ========================================
+    match /seatingLayouts/{layoutId} {
+      // Allow read for everyone (for public view)
+      allow read: if true;
+      
+      // Only authenticated users can create, update, delete
+      allow create, update, delete: if isAuthenticated();
+    }
+    
+    // ========================================
+    // Guests Collection
+    // ========================================
+    match /guests/{guestId} {
+      // Allow read for everyone
+      allow read: if true;
+      
+      // Only authenticated users can create, update, delete
+      allow create, update, delete: if isAuthenticated();
+    }
+    
+    // ========================================
+    // Members Collection
+    // ========================================
+    match /members/{memberId} {
+      // Allow read for everyone
+      allow read: if true;
+      
+      // Only authenticated users can create, update, delete
+      allow create, update, delete: if isAuthenticated();
+    }
+    
+    // ========================================
+    // Events Collection
+    // ========================================
+    match /events/{eventId} {
+      // Allow read for everyone (including Sunday Services)
+      allow read: if true;
+      
+      // Only authenticated users can create, update, delete
+      allow create, update, delete: if isAuthenticated();
+    }
+    
+    // ========================================
+    // Attendance Collection
+    // ========================================
+    match /attendance/{attendanceId} {
+      // Allow read for everyone
+      allow read: if true;
+      
+      // Only authenticated users can create, update, delete
+      allow create, update, delete: if isAuthenticated();
+    }
+    
+    // ========================================
+    // Layout Templates Collection (NEW)
+    // ========================================
+    match /layoutTemplates/{templateId} {
+      // Allow read for everyone
+      allow read: if true;
+      
+      // Only authenticated users can create, update, delete
+      allow create, update, delete: if isAuthenticated();
+    }
+    
+    // ========================================
+    // Settings Collection (NEW - Sunday Service Config)
+    // ========================================
+    match /settings/{settingId} {
+      // Allow read for everyone (to see Sunday Service config)
+      allow read: if true;
+      
+      // Only authenticated users can update settings
+      allow create, update, delete: if isAuthenticated();
+    }
+  }
+}

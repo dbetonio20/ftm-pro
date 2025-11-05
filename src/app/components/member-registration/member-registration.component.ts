@@ -24,6 +24,29 @@ import { Member } from '../../models/seat.model';
         </div>
 
         <form (ngSubmit)="onSubmit()" #memberForm="ngForm" class="space-y-4">
+          <!-- Type Selector (only show in edit mode) -->
+          @if (editMode()) {
+            <div>
+              <label class="block text-sm font-medium text-gray-700 mb-1">
+                Type <span class="text-red-500">*</span>
+              </label>
+              <select
+                name="personType"
+                [(ngModel)]="personType"
+                required
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="member">Member</option>
+                <option value="guest">Guest</option>
+              </select>
+              @if (personType !== 'member') {
+                <p class="mt-1 text-sm text-amber-600">
+                  ⚠️ Changing to Guest will convert this member's status
+                </p>
+              }
+            </div>
+          }
+
           <!-- Name -->
           <div>
             <label class="block text-sm font-medium text-gray-700 mb-1">
@@ -115,16 +138,18 @@ export class MemberRegistrationComponent {
     if (value) {
       this.editMode.set(true);
       this.memberData = { ...value };
+      this.personType = 'member'; // Default to member when editing
     } else {
       this.resetForm();
     }
   }
 
-  @Output() memberSaved = new EventEmitter<Member>();
+  @Output() memberSaved = new EventEmitter<{ data: Member; type: 'member' | 'guest' }>();
   @Output() cancelled = new EventEmitter<void>();
 
   isOpen = signal(false);
   editMode = signal(false);
+  personType: 'member' | 'guest' = 'member';
 
   memberData: Member = {
     name: '',
@@ -135,7 +160,7 @@ export class MemberRegistrationComponent {
 
   onSubmit() {
     if (this.memberData.name && this.memberData.contactNumber) {
-      this.memberSaved.emit(this.memberData);
+      this.memberSaved.emit({ data: this.memberData, type: this.personType });
       this.resetForm();
       this.isOpen.set(false);
     }
@@ -154,6 +179,7 @@ export class MemberRegistrationComponent {
       email: '',
       status: 'active'
     };
+    this.personType = 'member';
     this.editMode.set(false);
   }
 }

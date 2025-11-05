@@ -27,7 +27,6 @@ import { GuestRegistrationComponent } from '../guest-registration/guest-registra
               (change)="onEventChange()"
               class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-lg"
             >
-              <option [value]="null">Select an event...</option>
               @for (event of events(); track event.id) {
                 <option [value]="event.id">
                   {{ event.name }} - {{ formatEventDate(event.date) }} at {{ event.time }}
@@ -50,14 +49,50 @@ import { GuestRegistrationComponent } from '../guest-registration/guest-registra
                       ⚠️ This event is {{ selectedEvent()!.status }}. Seat registration is closed.
                     </div>
                   }
-                  @if (selectedEvent()!.imageUrl) {
-                    <img [src]="selectedEvent()!.imageUrl" [alt]="selectedEvent()!.name" class="mt-3 w-full h-32 object-cover rounded-lg">
-                  }
                 </div>
               </div>
             }
           </div>
         </div>
+
+        <!-- Event Banner -->
+        @if (currentEventId() && selectedEvent(); as event) {
+          <div class="max-w-7xl mx-auto bg-gradient-to-r from-purple-600 to-blue-600 rounded-lg shadow-lg mb-8 overflow-hidden">
+            @if (event.imageUrl) {
+              <!-- Image Banner -->
+              <div class="relative h-40">
+                <img 
+                  [src]="event.imageUrl" 
+                  [alt]="event.name" 
+                  class="w-full h-full object-cover"
+                  (error)="onBannerImageError($event)"
+                />
+                <div class="absolute inset-0 bg-gradient-to-r from-black/50 to-transparent flex items-center justify-center">
+                  <div class="text-white text-center">
+                    @if (event.isSundayService) {
+                      <h2 class="text-4xl font-bold mb-2">✝ SUNDAY SERVICE ✝</h2>
+                      <p class="text-xl opacity-90">{{ event.name }}</p>
+                    } @else {
+                      <h2 class="text-4xl font-bold mb-2">{{ event.name }}</h2>
+                      <p class="text-xl opacity-90">{{ formatEventDate(event.date) }} at {{ event.time }}</p>
+                    }
+                  </div>
+                </div>
+              </div>
+            } @else {
+              <!-- Text Banner -->
+              <div class="py-8 px-6 text-center">
+                @if (event.isSundayService) {
+                  <h2 class="text-5xl font-bold text-white mb-3">✝ SUNDAY SERVICE ✝</h2>
+                  <p class="text-2xl text-white/90">{{ event.name }}</p>
+                } @else {
+                  <h2 class="text-5xl font-bold text-white mb-3">{{ event.name }}</h2>
+                }
+                <p class="text-lg text-white/75 mt-2">{{ formatEventDate(event.date) }} at {{ event.time }}</p>
+              </div>
+            }
+          </div>
+        }
 
         @if (!currentEventId()) {
           <div class="max-w-2xl mx-auto bg-yellow-50 border-2 border-yellow-300 rounded-lg p-8 text-center">
@@ -181,8 +216,43 @@ export class GuestViewComponent implements OnInit {
         e.status === 'upcoming' || e.status === 'ongoing'
       );
       this.events.set(activeEvents);
+      
+      // Auto-select nearest upcoming/active Sunday Service
+      await this.autoSelectSundayService();
     } catch (error) {
       console.error('Error loading events:', error);
+    }
+  }
+
+  async autoSelectSundayService() {
+    const allEvents = this.events();
+    
+    // Filter Sunday Service events that are upcoming or ongoing
+    const sundayServices = allEvents.filter(e => 
+      e.isSundayService && 
+      (e.status === 'upcoming' || e.status === 'ongoing')
+    );
+
+    if (sundayServices.length === 0) return;
+
+    // Sort by date to find the nearest one
+    const sortedServices = sundayServices.sort((a, b) => {
+      const dateA = new Date(a.date);
+      const dateB = new Date(b.date);
+      
+      // If dates are the same, sort by time
+      if (dateA.getTime() === dateB.getTime()) {
+        return a.time.localeCompare(b.time);
+      }
+      
+      return dateA.getTime() - dateB.getTime();
+    });
+
+    // Select the nearest one
+    const nearestService = sortedServices[0];
+    if (nearestService.id) {
+      this.currentEventId.set(nearestService.id);
+      await this.onEventChange();
     }
   }
 
@@ -227,6 +297,11 @@ export class GuestViewComponent implements OnInit {
     });
   }
 
+  // Handle banner image errors by falling back to text banner
+  onBannerImageError(event: any) {
+    event.target.style.display = 'none';
+  }
+
   getEventStatusBadgeClass(status: string): string {
     switch (status) {
       case 'upcoming': return 'bg-blue-100 text-blue-800';
@@ -250,14 +325,15 @@ export class GuestViewComponent implements OnInit {
     this.message.set(null);
   }
 
-  async onGuestRegistered(guestData: Partial<Guest>) {
+  async onGuestRegistered(event: { data: Partial<Guest>; type: 'member' | 'guest' }) {
+    const guestData = event.data;
     if (!this.selectedSeat() || !this.selectedSection()) return;
 
     try {
       const seat = this.selectedSeat()!;
       const section = this.selectedSection();
       
-      // Create guest record
+      // Create guest record (guest-view always creates guests, ignore type)
       const guest: Guest = {
         name: guestData.name!,
         contactNumber: guestData.contactNumber!,

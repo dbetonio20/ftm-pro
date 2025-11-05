@@ -1,4 +1,4 @@
-import { Component, Output, EventEmitter, signal } from '@angular/core';
+import { Component, Output, EventEmitter, Input, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Guest } from '../../models/seat.model';
@@ -9,9 +9,35 @@ import { Guest } from '../../models/seat.model';
   imports: [CommonModule, FormsModule],
   template: `
     <div class="bg-white rounded-lg shadow-lg p-6 max-w-md mx-auto">
-      <h2 class="text-2xl font-bold mb-6 text-gray-800">Guest Registration</h2>
+      <h2 class="text-2xl font-bold mb-6 text-gray-800">
+        {{ editMode() ? 'Edit Guest' : 'Guest Registration' }}
+      </h2>
       
       <form (ngSubmit)="onSubmit()" #guestForm="ngForm">
+        <!-- Type Selector (only show in edit mode) -->
+        @if (editMode()) {
+          <div class="mb-4">
+            <label for="personType" class="block text-sm font-medium text-gray-700 mb-2">
+              Type <span class="text-red-500">*</span>
+            </label>
+            <select
+              id="personType"
+              name="personType"
+              [(ngModel)]="personType"
+              required
+              class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            >
+              <option value="guest">Guest</option>
+              <option value="member">Member</option>
+            </select>
+            @if (personType !== 'guest') {
+              <p class="mt-1 text-sm text-amber-600">
+                ⚠️ Changing to Member will convert this guest's status
+              </p>
+            }
+          </div>
+        }
+
         <div class="mb-4">
           <label for="name" class="block text-sm font-medium text-gray-700 mb-2">
             Name <span class="text-red-500">*</span>
@@ -23,7 +49,7 @@ import { Guest } from '../../models/seat.model';
             [(ngModel)]="guestData.name"
             required
             class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-            placeholder="Enter your name"
+            placeholder="Enter name"
           />
         </div>
 
@@ -38,7 +64,7 @@ import { Guest } from '../../models/seat.model';
             [(ngModel)]="guestData.contactNumber"
             required
             class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-            placeholder="Enter your contact number"
+            placeholder="Enter contact number"
           />
         </div>
 
@@ -52,7 +78,7 @@ import { Guest } from '../../models/seat.model';
             name="email"
             [(ngModel)]="guestData.email"
             class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-            placeholder="Enter your email"
+            placeholder="Enter email"
           />
         </div>
 
@@ -62,7 +88,7 @@ import { Guest } from '../../models/seat.model';
             [disabled]="!guestForm.form.valid"
             class="flex-1 bg-blue-600 text-white py-2 px-4 rounded-lg hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed transition-colors"
           >
-            Register
+            {{ editMode() ? 'Update Guest' : 'Register' }}
           </button>
           <button
             type="button"
@@ -78,23 +104,38 @@ import { Guest } from '../../models/seat.model';
   styles: []
 })
 export class GuestRegistrationComponent {
-  @Output() registered = new EventEmitter<Partial<Guest>>();
+  @Input() set guest(value: Guest | null) {
+    if (value) {
+      this.editMode.set(true);
+      this.guestData = { ...value } as any;
+      this.personType = 'guest'; // Default to guest when editing
+    } else {
+      this.resetForm();
+    }
+  }
+
+  @Output() registered = new EventEmitter<{ data: Partial<Guest>; type: 'member' | 'guest' }>();
   @Output() cancelled = new EventEmitter<void>();
 
-  guestData = {
+  editMode = signal(false);
+  personType: 'member' | 'guest' = 'guest';
+
+  guestData: Partial<Guest> = {
     name: '',
     contactNumber: '',
     email: ''
   };
 
   onSubmit() {
-    this.registered.emit(this.guestData);
-    this.resetForm();
+    if (this.guestData.name && this.guestData.contactNumber) {
+      this.registered.emit({ data: this.guestData, type: this.personType });
+      this.resetForm();
+    }
   }
 
   onCancel() {
-    this.cancelled.emit();
     this.resetForm();
+    this.cancelled.emit();
   }
 
   resetForm() {
@@ -103,5 +144,7 @@ export class GuestRegistrationComponent {
       contactNumber: '',
       email: ''
     };
+    this.personType = 'guest';
+    this.editMode.set(false);
   }
 }

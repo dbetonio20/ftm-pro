@@ -11,7 +11,7 @@ import { RouterModule } from '@angular/router';
       <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div class="flex justify-between h-16">
           <div class="flex items-center">
-            <span class="text-white text-2xl font-bold">🕊️ Church Seating</span>
+            <span class="text-white text-2xl font-bold">🕊️ First Touch Ministry</span>
           </div>
           <div class="flex items-center space-x-4">
             <a

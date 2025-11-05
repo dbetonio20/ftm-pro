@@ -1,15 +1,21 @@
-import { Component, OnInit, signal } from '@angular/core';
+import { Component, OnInit, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { SeatingService } from '../../services/seating.service';
+import { ToastService } from '../../services/toast.service';
 import { SeatingLayout, Guest, Seat, Member, Event } from '../../models/seat.model';
 import { SeatGridComponent } from '../seat-grid/seat-grid.component';
 import { MemberRegistrationComponent } from '../member-registration/member-registration.component';
 import { SeatAssignmentModalComponent } from '../seat-assignment-modal/seat-assignment-modal.component';
 import { MemberSearchModalComponent } from '../member-search-modal/member-search-modal.component';
+import { GuestSearchModalComponent } from '../guest-search-modal/guest-search-modal.component';
 import { GuestRegistrationComponent } from '../guest-registration/guest-registration.component';
 import { EventFormComponent } from '../event-form/event-form.component';
 import { MemberActivityComponent } from '../member-activity/member-activity.component';
+import { GuestActivityComponent } from '../guest-activity/guest-activity.component';
+import { ToastContainerComponent } from '../toast-container/toast-container.component';
+import { SundayServicesListComponent } from '../sunday-services-list/sunday-services-list.component';
+import { SundayServiceConfigComponent } from '../sunday-service-config/sunday-service-config.component';
 
 @Component({
   selector: 'app-admin-dashboard',
@@ -21,9 +27,14 @@ import { MemberActivityComponent } from '../member-activity/member-activity.comp
     MemberRegistrationComponent,
     SeatAssignmentModalComponent,
     MemberSearchModalComponent,
+    GuestSearchModalComponent,
     GuestRegistrationComponent,
     EventFormComponent,
-    MemberActivityComponent
+    MemberActivityComponent,
+    GuestActivityComponent,
+    ToastContainerComponent,
+    SundayServicesListComponent,
+    SundayServiceConfigComponent
   ],
   template: `
     <div class="min-h-screen bg-gray-100 p-6">
@@ -49,113 +60,185 @@ import { MemberActivityComponent } from '../member-activity/member-activity.comp
         </div>
 
         @if (activeTab() === 'seating') {
+        <!-- Event Banner -->
+        @if (getSelectedEvent(); as selectedEvent) {
+          <div class="bg-gradient-to-r from-purple-600 to-blue-600 rounded-lg shadow-lg mb-6 overflow-hidden">
+            @if (selectedEvent.imageUrl) {
+              <!-- Image Banner -->
+              <div class="relative h-32">
+                <img 
+                  [src]="selectedEvent.imageUrl" 
+                  [alt]="selectedEvent.name" 
+                  class="w-full h-full object-cover"
+                  (error)="onBannerImageError($event)"
+                />
+                <div class="absolute inset-0 bg-gradient-to-r from-black/50 to-transparent flex items-center">
+                  <div class="px-6 text-white">
+                    @if (selectedEvent.isSundayService) {
+                      <h2 class="text-3xl font-bold mb-1">✝ SUNDAY SERVICE</h2>
+                    } @else {
+                      <h2 class="text-3xl font-bold mb-1">📅 {{ selectedEvent.name }}</h2>
+                    }
+                    <p class="text-lg opacity-90">{{ formatEventDate(selectedEvent.date) }} at {{ selectedEvent.time }}</p>
+                  </div>
+                </div>
+              </div>
+            } @else {
+              <!-- Text Banner -->
+              <div class="py-6 px-6 text-center">
+                @if (selectedEvent.isSundayService) {
+                  <h2 class="text-4xl font-bold text-white mb-2">✝ SUNDAY SERVICE ✝</h2>
+                  <p class="text-xl text-white/90">{{ selectedEvent.name }}</p>
+                } @else {
+                  <h2 class="text-4xl font-bold text-white mb-2">{{ selectedEvent.name }}</h2>
+                }
+                <p class="text-sm text-white/75 mt-1">{{ formatEventDate(selectedEvent.date) }} at {{ selectedEvent.time }}</p>
+              </div>
+            }
+          </div>
+        }
+
         <!-- Event Selector -->
         <div class="bg-white rounded-lg shadow-lg p-4 mb-6">
-          <div class="flex items-center gap-4">
-            <label class="text-sm font-semibold text-gray-700">Select Event:</label>
-            <select 
-              [(ngModel)]="currentEventId" 
-              (change)="onEventChange()"
-              class="flex-1 max-w-md px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-            >
-              <option [value]="null">All Events / General Seating</option>
-              @for (event of events(); track event.id) {
-                <option [value]="event.id">{{ event.name }} - {{ formatEventDate(event.date) }}</option>
+          <div class="flex flex-col gap-3">
+            <!-- Filter Buttons -->
+            <div class="flex items-center gap-2">
+              <label class="text-sm font-semibold text-gray-700">Filter:</label>
+              <button
+                (click)="changeFilter('active')"
+                [class]="eventStatusFilter() === 'active' 
+                  ? 'px-4 py-1.5 bg-blue-600 text-white rounded-lg font-medium text-sm' 
+                  : 'px-4 py-1.5 bg-gray-200 text-gray-700 rounded-lg font-medium text-sm hover:bg-gray-300'"
+              >
+                Active
+              </button>
+              <button
+                (click)="changeFilter('completed')"
+                [class]="eventStatusFilter() === 'completed' 
+                  ? 'px-4 py-1.5 bg-green-600 text-white rounded-lg font-medium text-sm' 
+                  : 'px-4 py-1.5 bg-gray-200 text-gray-700 rounded-lg font-medium text-sm hover:bg-gray-300'"
+              >
+                Completed
+              </button>
+              <button
+                (click)="changeFilter('canceled')"
+                [class]="eventStatusFilter() === 'canceled' 
+                  ? 'px-4 py-1.5 bg-red-600 text-white rounded-lg font-medium text-sm' 
+                  : 'px-4 py-1.5 bg-gray-200 text-gray-700 rounded-lg font-medium text-sm hover:bg-gray-300'"
+              >
+                Canceled
+              </button>
+            </div>
+            
+            <!-- Event Selector -->
+            <div class="flex items-center gap-4">
+              <label class="text-sm font-semibold text-gray-700">Select Event:</label>
+              @if (filteredEvents().length > 0) {
+                <select 
+                  [(ngModel)]="currentEventId" 
+                  (change)="onEventChange()"
+                  class="flex-1 max-w-md px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                >
+                  @for (event of filteredEvents(); track event.id) {
+                    <option [value]="event.id">{{ event.name }} - {{ formatEventDate(event.date) }}</option>
+                  }
+                </select>
+                <span class="px-3 py-1 bg-blue-100 text-blue-800 rounded-full text-sm font-semibold">
+                  📅 Event Mode
+                </span>
               }
-            </select>
-            @if (currentEventId()) {
-              <span class="px-3 py-1 bg-blue-100 text-blue-800 rounded-full text-sm font-semibold">
-                📅 Event Mode
-              </span>
-            }
+            </div>
           </div>
         </div>
 
-        <!-- Layout Builder -->
-        <div class="bg-white rounded-lg shadow-lg p-6 mb-8">
-          <h2 class="text-2xl font-bold mb-6 text-gray-800">🪑 Seating Layout Builder</h2>
-          
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
-            <div>
-              <label class="block text-sm font-medium text-gray-700 mb-2">Left Section</label>
-              <div class="flex gap-2">
-                <input
-                  type="number"
-                  [(ngModel)]="leftRows"
-                  placeholder="Rows"
-                  min="1"
-                  class="w-1/2 px-4 py-2 border border-gray-300 rounded-lg"
-                />
-                <input
-                  type="number"
-                  [(ngModel)]="leftColumns"
-                  placeholder="Columns"
-                  min="1"
-                  class="w-1/2 px-4 py-2 border border-gray-300 rounded-lg"
-                />
+        @if (currentEventId()) {
+          <!-- Layout Builder - Only show if no layout exists -->
+          @if (!hasLayout()) {
+            <div class="bg-white rounded-lg shadow-lg p-6 mb-8">
+              <h2 class="text-2xl font-bold mb-6 text-gray-800">🪑 Seating Layout Builder</h2>
+              
+              <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 mb-2">Left Section</label>
+                  <div class="flex gap-2">
+                    <input
+                      type="number"
+                      [(ngModel)]="leftRows"
+                      placeholder="Rows"
+                      min="1"
+                      class="w-1/2 px-4 py-2 border border-gray-300 rounded-lg"
+                    />
+                    <input
+                      type="number"
+                      [(ngModel)]="leftColumns"
+                      placeholder="Columns"
+                      min="1"
+                      class="w-1/2 px-4 py-2 border border-gray-300 rounded-lg"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label class="block text-sm font-medium text-gray-700 mb-2">Right Section</label>
+                  <div class="flex gap-2">
+                    <input
+                      type="number"
+                      [(ngModel)]="rightRows"
+                      placeholder="Rows"
+                      min="1"
+                      class="w-1/2 px-4 py-2 border border-gray-300 rounded-lg"
+                    />
+                    <input
+                      type="number"
+                      [(ngModel)]="rightColumns"
+                      placeholder="Columns"
+                      min="1"
+                      class="w-1/2 px-4 py-2 border border-gray-300 rounded-lg"
+                    />
+                  </div>
+                </div>
+
+                <div class="flex items-end">
+                  <button
+                    (click)="createLayout()"
+                    [disabled]="isEventCompleted()"
+                    [class.opacity-50]="isEventCompleted()"
+                    [class.cursor-not-allowed]="isEventCompleted()"
+                    class="w-full bg-blue-600 text-white py-2 px-4 rounded-lg hover:bg-blue-700 transition-colors disabled:hover:bg-blue-600"
+                  >
+                    Create Layout
+                  </button>
+                </div>
+                @if (isEventCompleted()) {
+                  <p class="text-sm text-red-600 mt-2">⚠️ This event is completed. Seating cannot be modified.</p>
+                }
               </div>
-            </div>
 
-            <div>
-              <label class="block text-sm font-medium text-gray-700 mb-2">Right Section</label>
-              <div class="flex gap-2">
-                <input
-                  type="number"
-                  [(ngModel)]="rightRows"
-                  placeholder="Rows"
-                  min="1"
-                  class="w-1/2 px-4 py-2 border border-gray-300 rounded-lg"
-                />
-                <input
-                  type="number"
-                  [(ngModel)]="rightColumns"
-                  placeholder="Columns"
-                  min="1"
-                  class="w-1/2 px-4 py-2 border border-gray-300 rounded-lg"
-                />
-              </div>
-            </div>
-
-            <div class="flex items-end">
-              <button
-                (click)="createLayout()"
-                [disabled]="isEventCompleted()"
-                [class.opacity-50]="isEventCompleted()"
-                [class.cursor-not-allowed]="isEventCompleted()"
-                class="w-full bg-blue-600 text-white py-2 px-4 rounded-lg hover:bg-blue-700 transition-colors disabled:hover:bg-blue-600"
-              >
-                Create Layout
-              </button>
-            </div>
-            @if (isEventCompleted()) {
-              <p class="text-sm text-red-600 mt-2">⚠️ This event is completed. Seating cannot be modified.</p>
-            }
-          </div>
-
-          @if (message(); as msg) {
-            <div [class]="msg.type === 'success' ? 'bg-green-100 border-green-400 text-green-700' : 'bg-red-100 border-red-400 text-red-700'" 
-                 class="border px-4 py-3 rounded mb-4">
-              {{ msg.text }}
+              @if (message(); as msg) {
+                <div [class]="msg.type === 'success' ? 'bg-green-100 border-green-400 text-green-700' : 'bg-red-100 border-red-400 text-red-700'" 
+                     class="border px-4 py-3 rounded mb-4">
+                  {{ msg.text }}
+                </div>
+              }
             </div>
           }
-        </div>
 
-        <!-- Seat Map Display -->
-        <div class="bg-white rounded-lg shadow-lg p-6 mb-8">
-          <div class="flex justify-between items-center mb-6">
-            <h2 class="text-2xl font-bold text-gray-800">Seat Map</h2>
-            <div class="flex gap-4">
-              <button
-                (click)="loadLayouts()"
-                class="bg-gray-600 text-white py-2 px-4 rounded-lg hover:bg-gray-700 transition-colors"
-              >
-                Refresh
-              </button>
-              <button
-                (click)="resetSeats()"
-                [disabled]="isEventCompleted()"
-                [class.opacity-50]="isEventCompleted()"
-                [class.cursor-not-allowed]="isEventCompleted()"
+          <!-- Seat Map Display -->
+          <div class="bg-white rounded-lg shadow-lg p-6 mb-8">
+            <div class="flex justify-between items-center mb-6">
+              <h2 class="text-2xl font-bold text-gray-800">Seat Map</h2>
+              <div class="flex gap-4">
+                <button
+                  (click)="loadLayouts()"
+                  class="bg-gray-600 text-white py-2 px-4 rounded-lg hover:bg-gray-700 transition-colors"
+                >
+                  Refresh
+                </button>
+                <button
+                  (click)="resetSeats()"
+                  [disabled]="isEventCompleted()"
+                  [class.opacity-50]="isEventCompleted()"
+                  [class.cursor-not-allowed]="isEventCompleted()"
                 class="bg-yellow-600 text-white py-2 px-4 rounded-lg hover:bg-yellow-700 transition-colors disabled:hover:bg-yellow-600"
               >
                 Reset All Seats
@@ -188,34 +271,87 @@ import { MemberActivityComponent } from '../member-activity/member-activity.comp
             </div>
           </div>
 
-          <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
-            @if (leftLayout()) {
-              <app-seat-grid
-                [section]="leftLayout()!.section"
-                [seats]="leftLayout()!.seats"
-                [columns]="leftLayout()!.columns"
-                [isAdmin]="true"
-                (seatSelected)="onSeatClick($event)"
-              />
-            }
-            @if (rightLayout()) {
-              <app-seat-grid
-                [section]="rightLayout()!.section"
-                [seats]="rightLayout()!.seats"
-                [columns]="rightLayout()!.columns"
-                [isAdmin]="true"
-                (seatSelected)="onSeatClick($event)"
-              />
-            }
-          </div>
-
-          @if (!leftLayout() && !rightLayout()) {
-            <div class="text-center py-12 text-gray-500">
-              <p class="text-xl">No seating layout created yet.</p>
-              <p class="text-sm mt-2">Use the Layout Builder above to create one.</p>
+          @if (isLoadingSeats()) {
+            <!-- Skeleton Loading State -->
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-20">
+              <!-- Left Section Skeleton -->
+              <div class="animate-pulse">
+                <h3 class="text-xl font-semibold mb-4 bg-gray-300 h-6 w-32 rounded"></h3>
+                <div class="grid gap-2" style="grid-template-columns: repeat(5, 1fr);">
+                  @for (row of [1,2,3,4,5,6,7,8]; track row) {
+                    @for (col of [1,2,3,4,5]; track col) {
+                      <div class="w-12 h-12 bg-gray-300 rounded"></div>
+                    }
+                  }
+                </div>
+              </div>
+              
+              <!-- Right Section Skeleton -->
+              <div class="animate-pulse">
+                <h3 class="text-xl font-semibold mb-4 bg-gray-300 h-6 w-32 rounded"></h3>
+                <div class="grid gap-2" style="grid-template-columns: repeat(5, 1fr);">
+                  @for (row of [1,2,3,4,5,6,7,8]; track row) {
+                    @for (col of [1,2,3,4,5]; track col) {
+                      <div class="w-12 h-12 bg-gray-300 rounded"></div>
+                    }
+                  }
+                </div>
+              </div>
             </div>
+          } @else {
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-20">
+              @if (leftLayout()) {
+                <app-seat-grid
+                  [section]="leftLayout()!.section"
+                  [seats]="leftLayout()!.seats"
+                  [columns]="leftLayout()!.columns"
+                  [isAdmin]="true"
+                  (seatSelected)="onSeatClick($event)"
+                />
+              }
+              @if (rightLayout()) {
+                <app-seat-grid
+                  [section]="rightLayout()!.section"
+                  [seats]="rightLayout()!.seats"
+                  [columns]="rightLayout()!.columns"
+                  [isAdmin]="true"
+                  (seatSelected)="onSeatClick($event)"
+                />
+              }
+            </div>
+
+            @if (!leftLayout() && !rightLayout()) {
+              <div class="text-center py-12 text-gray-500">
+                <p class="text-xl">No seating layout created yet.</p>
+                <p class="text-sm mt-2">Use the Layout Builder above to create one.</p>
+              </div>
+            }
           }
         </div>
+        } @else {
+          <!-- No Event Selected Message -->
+          <div class="bg-white rounded-lg shadow-lg p-12 text-center">
+            <div class="max-w-md mx-auto">
+              <div class="text-6xl mb-4">🎫</div>
+              <h3 class="text-2xl font-bold text-gray-800 mb-2">No Event Selected</h3>
+              @if (filteredEvents().length === 0) {
+                <div class="mt-4 p-4 bg-amber-50 border border-amber-200 rounded-lg">
+                  <p class="text-sm text-amber-800">
+                    @if (eventStatusFilter() === 'completed') {
+                      📋 No completed events found. Please select a different filter or create events.
+                    } @else if (eventStatusFilter() === 'canceled') {
+                      🚫 No canceled events found. Please select a different filter.
+                    } @else {
+                      ℹ️ No active events found. Please create an event or select a different filter.
+                    }
+                  </p>
+                </div>
+              } @else {
+                <p class="text-gray-600">Please select an event from the dropdown above to view and manage seating.</p>
+              }
+            </div>
+          </div>
+        }
         }
 
         <!-- MEMBERS TAB -->
@@ -258,6 +394,7 @@ import { MemberActivityComponent } from '../member-activity/member-activity.comp
                         <td class="px-6 py-4 whitespace-nowrap text-sm">
                           <button (click)="editMember(member)" class="text-blue-600 hover:text-blue-800 mr-3">Edit</button>
                           <button (click)="openMemberActivity(member)" class="text-green-600 hover:text-green-800 mr-3">Activity</button>
+                          <button (click)="convertMemberToGuest(member)" class="text-purple-600 hover:text-purple-800 mr-3">→ Guest</button>
                           <button (click)="deleteMember(member)" class="text-red-600 hover:text-red-800">Delete</button>
                         </td>
                       </tr>
@@ -282,18 +419,23 @@ import { MemberActivityComponent } from '../member-activity/member-activity.comp
         @if (activeTab() === 'guests') {
         <!-- Guest List -->
         <div class="bg-white rounded-lg shadow-lg p-6">
-          <h2 class="text-2xl font-bold mb-6 text-gray-800">Registered Guests</h2>
+          <div class="flex justify-between items-center mb-6">
+            <h2 class="text-2xl font-bold text-gray-800">Registered Guests</h2>
+            <button (click)="openGuestRegistration()" class="bg-blue-600 text-white py-2 px-6 rounded-lg hover:bg-blue-700 transition-colors">
+              ➕ Add New Guest
+            </button>
+          </div>
           
           @if (guests().length > 0) {
             <div class="overflow-x-auto">
               <table class="min-w-full divide-y divide-gray-200">
                 <thead class="bg-gray-50">
                   <tr>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Name</th>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Contact</th>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Email</th>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Section</th>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Seat</th>
+                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Name</th>
+                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Contact</th>
+                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Email</th>
+                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Current Seat</th>
+                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Actions</th>
                   </tr>
                 </thead>
                 <tbody class="bg-white divide-y divide-gray-200">
@@ -302,8 +444,15 @@ import { MemberActivityComponent } from '../member-activity/member-activity.comp
                       <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{{ guest.name }}</td>
                       <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ guest.contactNumber }}</td>
                       <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ guest.email || 'N/A' }}</td>
-                      <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 capitalize">{{ guest.section }}</td>
-                      <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ guest.seatId }}</td>
+                      <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                        {{ guest.seatId ? (guest.section + ' - ' + formatSeatId(guest.seatId)) : 'None' }}
+                      </td>
+                      <td class="px-6 py-4 whitespace-nowrap text-sm">
+                        <button (click)="editGuest(guest)" class="text-blue-600 hover:text-blue-800 mr-3">Edit</button>
+                        <button (click)="openGuestActivity(guest)" class="text-green-600 hover:text-green-800 mr-3">Activity</button>
+                        <button (click)="convertGuestToMember(guest)" class="text-purple-600 hover:text-purple-800 mr-3">→ Member</button>
+                        <button (click)="deleteGuest(guest)" class="text-red-600 hover:text-red-800">Delete</button>
+                      </td>
                     </tr>
                   }
                 </tbody>
@@ -315,6 +464,7 @@ import { MemberActivityComponent } from '../member-activity/member-activity.comp
           } @else {
             <div class="text-center py-12 text-gray-500">
               <p class="text-xl">No guests registered yet.</p>
+              <p class="text-sm mt-2">Click "Add New Guest" to register event guests.</p>
             </div>
           }
         </div>
@@ -322,93 +472,121 @@ import { MemberActivityComponent } from '../member-activity/member-activity.comp
 
         <!-- EVENTS TAB -->
         @if (activeTab() === 'events') {
-          <div class="bg-white rounded-lg shadow-lg p-6">
-            <div class="flex justify-between items-center mb-6">
-              <h2 class="text-2xl font-bold text-gray-800">Event Management</h2>
-              <button (click)="openEventForm()" class="bg-blue-600 text-white py-2 px-6 rounded-lg hover:bg-blue-700 transition-colors">
-                ➕ Create New Event
-              </button>
-            </div>
+          @if (!showingSundayServices()) {
+            <!-- Main Events View -->
+            <div class="bg-white rounded-lg shadow-lg p-6">
+              <div class="flex justify-between items-center mb-6">
+                <h2 class="text-2xl font-bold text-gray-800">Event Management</h2>
+                <button (click)="openEventForm()" class="bg-blue-600 text-white py-2 px-6 rounded-lg hover:bg-blue-700 transition-colors">
+                  ➕ Create New Event
+                </button>
+              </div>
 
-            @if (events().length > 0) {
-              <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                @for (event of events(); track event.id) {
-                  <div class="border border-gray-200 rounded-lg overflow-hidden hover:shadow-lg transition-shadow">
-                    <!-- Event Image -->
-                    @if (event.imageUrl) {
-                      <div class="h-48 bg-gray-200 overflow-hidden">
-                        <img [src]="event.imageUrl" [alt]="event.name" class="w-full h-full object-cover">
-                      </div>
-                    } @else {
-                      <div class="h-48 bg-gradient-to-br from-blue-400 to-blue-600 flex items-center justify-center">
-                        <span class="text-white text-6xl">📅</span>
-                      </div>
-                    }
-                    
-                    <!-- Event Details -->
-                    <div class="p-4">
-                      <div class="flex justify-between items-start mb-2">
-                        <h3 class="text-lg font-bold text-gray-900">{{ event.name }}</h3>
-                        <span [class]="getEventStatusClass(event.status)" class="px-2 py-1 rounded text-xs font-semibold capitalize">
-                          {{ event.status }}
-                        </span>
-                      </div>
-                      
-                      <div class="space-y-2 text-sm text-gray-600 mb-4">
-                        <div class="flex items-center">
-                          <span class="mr-2">📅</span>
-                          <span>{{ formatEventDate(event.date) }}</span>
-                        </div>
-                        <div class="flex items-center">
-                          <span class="mr-2">🕒</span>
-                          <span>{{ event.time }}</span>
-                        </div>
-                        <div class="flex items-center mt-3">
-                          <span class="mr-2 text-xs font-semibold">Status:</span>
-                          <select 
-                            [(ngModel)]="event.status" 
-                            (change)="updateEventStatus(event)"
-                            class="text-xs px-2 py-1 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500"
-                          >
-                            <option value="upcoming">Upcoming</option>
-                            <option value="ongoing">Ongoing</option>
-                            <option value="completed">Completed</option>
-                            <option value="cancelled">Cancelled</option>
-                          </select>
-                        </div>
-                      </div>
-
-                      <!-- Actions -->
-                      <div class="space-y-2 pt-4 border-t border-gray-200">
-                        <button (click)="viewEventSeating(event)" class="w-full bg-green-50 text-green-600 py-2 px-4 rounded hover:bg-green-100 transition-colors text-sm font-medium">
-                          🪑 View Seating
-                        </button>
-                        <div class="flex gap-2">
-                          <button (click)="editEvent(event)" class="flex-1 bg-blue-50 text-blue-600 py-2 px-4 rounded hover:bg-blue-100 transition-colors text-sm font-medium">
-                            ✏️ Edit
-                          </button>
-                          <button (click)="deleteEvent(event)" class="flex-1 bg-red-50 text-red-600 py-2 px-4 rounded hover:bg-red-100 transition-colors text-sm font-medium">
-                            🗑️ Delete
-                          </button>
-                        </div>
-                      </div>
+              <!-- Sunday Services Card -->
+              <div class="border-2 border-blue-200 rounded-lg overflow-hidden mb-6 cursor-pointer hover:shadow-lg transition-shadow bg-gradient-to-r from-blue-50 to-indigo-50"
+                   (click)="showingSundayServices.set(true)">
+                <div class="p-6">
+                  <div class="flex items-start gap-4">
+                    <div class="text-5xl">📅</div>
+                    <div class="flex-1">
+                      <h3 class="text-xl font-bold text-gray-800 mb-2">Sunday Services</h3>
+                      <p class="text-gray-600 mb-3">Automated weekly services management</p>
+                      <button class="bg-blue-600 text-white py-2 px-4 rounded-lg hover:bg-blue-700 transition-colors text-sm font-medium">
+                        View Sunday Services →
+                      </button>
                     </div>
                   </div>
-                }
+                </div>
               </div>
-              <div class="mt-6 text-sm text-gray-600">
-                Total Events: <span class="font-bold">{{ events().length }}</span>
-              </div>
-            } @else {
-              <div class="text-center py-12 text-gray-500">
-                <span class="text-6xl mb-4 block">📅</span>
-                <p class="text-xl">No events created yet.</p>
-                <p class="text-sm mt-2">Click "Create New Event" to add your first event.</p>
-              </div>
-            }
-          </div>
+
+              @if (events().length > 0) {
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  @for (event of events(); track event.id) {
+                    @if (!event.isSundayService) {
+                      <div class="border border-gray-200 rounded-lg overflow-hidden hover:shadow-lg transition-shadow">
+                        <!-- Event Image -->
+                        @if (event.imageUrl) {
+                          <div class="h-48 bg-gray-200 overflow-hidden">
+                            <img [src]="event.imageUrl" [alt]="event.name" class="w-full h-full object-cover">
+                          </div>
+                        } @else {
+                          <div class="h-48 bg-gradient-to-br from-blue-400 to-blue-600 flex items-center justify-center">
+                            <span class="text-white text-6xl">📅</span>
+                          </div>
+                        }
+                        
+                        <!-- Event Details -->
+                        <div class="p-4">
+                          <div class="flex justify-between items-start mb-2">
+                            <h3 class="text-lg font-bold text-gray-900">{{ event.name }}</h3>
+                            <span [class]="getEventStatusClass(event.status)" class="px-2 py-1 rounded text-xs font-semibold capitalize">
+                              {{ event.status }}
+                            </span>
+                          </div>
+                          
+                          <div class="space-y-2 text-sm text-gray-600 mb-4">
+                            <div class="flex items-center">
+                              <span class="mr-2">📅</span>
+                              <span>{{ formatEventDate(event.date) }}</span>
+                            </div>
+                            <div class="flex items-center">
+                              <span class="mr-2">🕒</span>
+                              <span>{{ event.time }}</span>
+                            </div>
+                            <div class="flex items-center mt-3">
+                              <span class="mr-2 text-xs font-semibold">Status:</span>
+                              <select 
+                                [(ngModel)]="event.status" 
+                                (change)="updateEventStatus(event)"
+                                class="text-xs px-2 py-1 border border-gray-300 rounded focus:ring-2 focus:ring-blue-500"
+                              >
+                                <option value="upcoming">Upcoming</option>
+                                <option value="ongoing">Ongoing</option>
+                                <option value="completed">Completed</option>
+                                <option value="cancelled">Cancelled</option>
+                              </select>
+                            </div>
+                          </div>
+
+                          <!-- Actions -->
+                          <div class="space-y-2 pt-4 border-t border-gray-200">
+                            <button (click)="viewEventSeating(event)" class="w-full bg-green-50 text-green-600 py-2 px-4 rounded hover:bg-green-100 transition-colors text-sm font-medium">
+                              🪑 View Seating
+                            </button>
+                            <div class="flex gap-2">
+                              <button (click)="editEvent(event)" class="flex-1 bg-blue-50 text-blue-600 py-2 px-4 rounded hover:bg-blue-100 transition-colors text-sm font-medium">
+                                ✏️ Edit
+                              </button>
+                              <button (click)="deleteEvent(event)" class="flex-1 bg-red-50 text-red-600 py-2 px-4 rounded hover:bg-red-100 transition-colors text-sm font-medium">
+                                🗑️ Delete
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    }
+                  }
+                </div>
+                <div class="mt-6 text-sm text-gray-600">
+                  Total Events: <span class="font-bold">{{ events().length }}</span>
+                </div>
+              } @else {
+                <div class="text-center py-12 text-gray-500">
+                  <span class="text-6xl mb-4 block">📅</span>
+                  <p class="text-xl">No events created yet.</p>
+                  <p class="text-sm mt-2">Click "Create New Event" to add your first event.</p>
+                </div>
+              }
+            </div>
+          } @else {
+            <!-- Sunday Services Sub-View -->
+            <app-sunday-services-list
+              (back)="showingSundayServices.set(false)"
+              (openSettings)="showSundayServiceConfig.set(true)"
+              (editEvent)="editEvent($event)"
+            />
+          }
         }
-      </div>
 
       <!-- Modals -->
       <app-member-registration
@@ -435,6 +613,14 @@ import { MemberActivityComponent } from '../member-activity/member-activity.comp
         (cancelled)="closeMemberSearchModal()"
       />
 
+      <app-guest-search-modal
+        [show]="showGuestSearchModal()"
+        [guests]="availableGuests()"
+        (guestSelected)="onGuestSelectedForSeat($event)"
+        (addNewGuest)="onAddNewGuest()"
+        (cancelled)="closeGuestSearchModal()"
+      />
+
       @if (showGuestModal()) {
         <div class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
           <div class="bg-white rounded-lg p-6 max-w-md w-full mx-4">
@@ -443,6 +629,7 @@ import { MemberActivityComponent } from '../member-activity/member-activity.comp
               <button (click)="closeGuestModal()" class="text-gray-500 hover:text-gray-700 text-2xl">&times;</button>
             </div>
             <app-guest-registration
+              [guest]="selectedGuest()"
               (registered)="onGuestRegistered($event)"
               (cancelled)="closeGuestModal()"
             />
@@ -462,6 +649,23 @@ import { MemberActivityComponent } from '../member-activity/member-activity.comp
         [memberData]="selectedMember()"
         (closed)="closeMemberActivityModal()"
       />
+
+      <app-guest-activity
+        [show]="showGuestActivityModal()"
+        [guest]="selectedGuest()"
+        (cancelled)="closeGuestActivityModal()"
+      />
+
+      @if (showSundayServiceConfig()) {
+        <app-sunday-service-config
+          (close)="showSundayServiceConfig.set(false)"
+          (saved)="onSundayServiceConfigSaved($event)"
+        />
+      }
+
+      <!-- Toast Notifications -->
+      <app-toast-container />
+      </div>
     </div>
   `,
   styles: []
@@ -482,32 +686,74 @@ export class AdminDashboardComponent implements OnInit {
   guests = signal<Guest[]>([]);
   members = signal<Member[]>([]);
   availableMembers = signal<Member[]>([]); // Members not assigned in current event
+  availableGuests = signal<Guest[]>([]); // Guests not assigned in current event
   events = signal<Event[]>([]);
+  eventStatusFilter = signal<'active' | 'completed' | 'canceled'>('active'); // Filter for events
   message = signal<{ text: string; type: 'success' | 'error' } | null>(null);
+  isLoadingSeats = signal(false); // Loading state for seat map
+  
+  // Computed filtered events based on status filter
+  filteredEvents = computed(() => {
+    const allEvents = this.events();
+    const filter = this.eventStatusFilter();
+    
+    if (filter === 'active') {
+      // Active includes both 'upcoming' and 'ongoing'
+      return allEvents.filter(e => e.status === 'upcoming' || e.status === 'ongoing');
+    } else {
+      return allEvents.filter(e => e.status === filter);
+    }
+  });
+
+  // Check if layout exists for current event
+  hasLayout = computed(() => {
+    return this.leftLayout() !== null || this.rightLayout() !== null;
+  });
 
   // Modal states
   showMemberModal = signal(false);
   showAssignmentModal = signal(false);
   showMemberSearchModal = signal(false);
+  showGuestSearchModal = signal(false);
   showGuestModal = signal(false);
   showEventModal = signal(false);
   showMemberActivityModal = signal(false);
+  showGuestActivityModal = signal(false);
 
   // Selection states
   selectedMember = signal<Member | null>(null);
+  selectedGuest = signal<Guest | null>(null);
   selectedSeat = signal<{ id: string; row: number; column: number } | null>(null);
   selectedSeatData = signal<Seat | null>(null);
   selectedEvent = signal<Event | null>(null);
   currentLayoutId = signal<string | null>(null);
   currentEventId = signal<string | null>(null); // For active event context
+  showingSundayServices = signal(false);
+  showSundayServiceConfig = signal(false);
 
-  constructor(private seatingService: SeatingService) {}
+  constructor(
+    private seatingService: SeatingService,
+    private toastService: ToastService
+  ) {}
 
-  ngOnInit() {
+  async ngOnInit() {
     this.loadLayouts();
     this.loadGuests();
     this.loadMembers();
+    
+    // Auto-create Sunday Services for current week FIRST
+    await this.ensureSundayService();
+    
+    // THEN load events (which will auto-select the newly created service)
     this.loadEvents();
+  }
+
+  async ensureSundayService() {
+    try {
+      await this.seatingService.ensureCurrentWeekSundayService();
+    } catch (error) {
+      console.error('Error ensuring Sunday service:', error);
+    }
   }
 
   async createLayout() {
@@ -564,8 +810,11 @@ export class AdminDashboardComponent implements OnInit {
     }
   }
 
-  async loadLayouts() {
+  async loadLayouts(showLoading = true) {
     try {
+      if (showLoading) {
+        this.isLoadingSeats.set(true);
+      }
       let left, right;
       
       if (this.currentEventId()) {
@@ -580,20 +829,70 @@ export class AdminDashboardComponent implements OnInit {
       
       this.leftLayout.set(left);
       this.rightLayout.set(right);
+      
+      // Update input fields to match loaded layout dimensions
+      if (left) {
+        this.leftRows = left.rows;
+        this.leftColumns = left.columns;
+      }
+      if (right) {
+        this.rightRows = right.rows;
+        this.rightColumns = right.columns;
+      }
     } catch (error) {
       console.error('Error loading layouts:', error);
+    } finally {
+      if (showLoading) {
+        this.isLoadingSeats.set(false);
+      }
     }
   }
 
-  onEventChange() {
-    this.loadLayouts();
-    this.updateAvailableMembers();
+  async onEventChange() {
+    this.isLoadingSeats.set(true);
+    await this.loadLayouts();
+    await this.updateAvailableMembers();
+    await this.updateAvailableGuests();
+  }
+
+  async changeFilter(filter: 'active' | 'completed' | 'canceled') {
+    this.eventStatusFilter.set(filter);
+    this.isLoadingSeats.set(true);
+    
+    // Check if there are events in the new filter
+    if (this.filteredEvents().length === 0) {
+      // No events in this filter - clear selection
+      this.currentEventId.set(null);
+      await this.loadLayouts(); // Clear layouts
+    } else {
+      // Events exist in the new filter
+      const currentId = this.currentEventId();
+      const eventExistsInFilter = currentId && this.filteredEvents().some(e => e.id === currentId);
+      
+      if (!eventExistsInFilter) {
+        // Current event doesn't exist in new filter - auto-select the first event
+        const firstEvent = this.filteredEvents()[0];
+        if (firstEvent.id) {
+          this.currentEventId.set(firstEvent.id);
+          await this.onEventChange();
+        }
+      }
+      // If current event exists in new filter, keep it selected (do nothing)
+    }
+  }
+
+  // Get the current selected event details
+  getSelectedEvent(): Event | null {
+    const eventId = this.currentEventId();
+    if (!eventId) return null;
+    return this.events().find(e => e.id === eventId) || null;
   }
 
   async loadGuests() {
     try {
       const allGuests = await this.seatingService.getGuests();
       this.guests.set(allGuests);
+      await this.updateAvailableGuests();
     } catch (error) {
       console.error('Error loading guests:', error);
     }
@@ -617,6 +916,7 @@ export class AdminDashboardComponent implements OnInit {
         await this.loadLayouts();
         await this.loadMembers();
         await this.updateAvailableMembers();
+        await this.updateAvailableGuests();
       } catch (error) {
         console.error('Error resetting seats:', error);
         this.showMessage('Error resetting seats. Please try again.', 'error');
@@ -636,6 +936,7 @@ export class AdminDashboardComponent implements OnInit {
         
         await this.loadMembers();
         await this.updateAvailableMembers();
+        await this.updateAvailableGuests();
         
         this.showMessage('Event cleared successfully!', 'success');
       } catch (error) {
@@ -679,6 +980,24 @@ export class AdminDashboardComponent implements OnInit {
     }
   }
 
+  async updateAvailableGuests() {
+    try {
+      if (this.currentEventId()) {
+        // Get guests already assigned to this event
+        const assignedGuestIds = await this.seatingService.getGuestsAssignedToEvent(this.currentEventId()!);
+        // Filter out assigned guests
+        const available = this.guests().filter(g => !assignedGuestIds.includes(g.id || ''));
+        this.availableGuests.set(available);
+      } else {
+        // No event selected, all guests are available
+        this.availableGuests.set(this.guests());
+      }
+    } catch (error) {
+      console.error('Error updating available guests:', error);
+      this.availableGuests.set(this.guests());
+    }
+  }
+
   openMemberRegistration() {
     this.selectedMember.set(null);
     this.showMemberModal.set(true);
@@ -696,7 +1015,7 @@ export class AdminDashboardComponent implements OnInit {
           await this.seatingService.deleteMember(member.id);
           this.showMessage('Member deleted successfully!', 'success');
           await this.loadMembers();
-          await this.loadLayouts(); // Refresh seats in case member was assigned
+          await this.loadLayouts(false); // Refresh seats in case member was assigned - no loading skeleton
         }
       } catch (error) {
         console.error('Error deleting member:', error);
@@ -705,18 +1024,26 @@ export class AdminDashboardComponent implements OnInit {
     }
   }
 
-  async onMemberSaved(member: Member) {
+  async onMemberSaved(event: { data: Member; type: 'member' | 'guest' }) {
     try {
-      if (this.selectedMember() && this.selectedMember()!.id) {
-        // Update existing member
-        await this.seatingService.updateMember(this.selectedMember()!.id!, member);
+      const isEditing = this.selectedMember() && this.selectedMember()!.id;
+      
+      // Check if type changed (conversion needed)
+      if (isEditing && event.type === 'guest') {
+        // Convert member to guest (skip confirmation since it's from edit form)
+        await this.convertMemberToGuest(this.selectedMember()!, true);
+      } else if (isEditing) {
+        // Update existing member (same type)
+        await this.seatingService.updateMember(this.selectedMember()!.id!, event.data);
         this.showMessage('Member updated successfully!', 'success');
       } else {
         // Add new member
-        await this.seatingService.addMember(member);
+        await this.seatingService.addMember(event.data);
         this.showMessage('Member added successfully!', 'success');
       }
+      
       await this.loadMembers();
+      await this.loadGuests(); // Reload guests in case of conversion
       this.closeMemberModal();
     } catch (error) {
       console.error('Error saving member:', error);
@@ -787,9 +1114,10 @@ export class AdminDashboardComponent implements OnInit {
         this.selectedSeat()!.id
       );
       this.showMessage('Seat unassigned successfully!', 'success');
-      await this.loadLayouts();
+      await this.loadLayouts(false); // Don't show loading skeleton
       await this.loadMembers();
       await this.updateAvailableMembers();
+      await this.updateAvailableGuests();
       this.closeAssignmentModal();
     } catch (error) {
       console.error('Error unassigning seat:', error);
@@ -804,6 +1132,46 @@ export class AdminDashboardComponent implements OnInit {
 
   onAssignToGuest() {
     this.closeAssignmentModal();
+    // Update available guests before showing modal
+    this.updateAvailableGuests();
+    this.showGuestSearchModal.set(true);
+  }
+
+  async onGuestSelectedForSeat(guest: Guest) {
+    if (!this.selectedSeat() || !this.currentLayoutId()) return;
+
+    try {
+      // If event is selected, use event-based assignment to record attendance
+      if (this.currentEventId()) {
+        await this.seatingService.assignSeatToGuestWithEvent(
+          this.currentLayoutId()!,
+          this.selectedSeat()!.id,
+          guest,
+          this.currentEventId()!
+        );
+      } else {
+        // Regular assignment without event
+        await this.seatingService.assignSeatToGuest(
+          this.currentLayoutId()!,
+          this.selectedSeat()!.id,
+          guest,
+          guest.id || ''
+        );
+      }
+      
+      const eventMsg = this.currentEventId() ? ' and attendance recorded' : '';
+      this.showMessage(`Seat assigned to ${guest.name}${eventMsg}!`, 'success');
+      await this.loadLayouts(false); // Don't show loading skeleton
+      await this.updateAvailableGuests();
+      this.closeGuestSearchModal();
+    } catch (error) {
+      console.error('Error assigning seat to guest:', error);
+      this.showMessage('Error assigning seat. Please try again.', 'error');
+    }
+  }
+
+  onAddNewGuest() {
+    this.closeGuestSearchModal();
     this.showGuestModal.set(true);
   }
 
@@ -830,7 +1198,7 @@ export class AdminDashboardComponent implements OnInit {
       
       const eventMsg = this.currentEventId() ? ' and attendance recorded' : '';
       this.showMessage(`Seat assigned to ${member.name}${eventMsg}!`, 'success');
-      await this.loadLayouts();
+      await this.loadLayouts(false); // Don't show loading skeleton
       await this.loadMembers();
       await this.updateAvailableMembers();
       this.closeMemberSearchModal();
@@ -840,41 +1208,93 @@ export class AdminDashboardComponent implements OnInit {
     }
   }
 
-  async onGuestRegistered(guestData: Partial<Guest>) {
-    if (!this.selectedSeat() || !this.currentLayoutId() || !guestData.name || !guestData.contactNumber) return;
+  async onGuestRegistered(event: { data: Partial<Guest>; type: 'member' | 'guest' }) {
+    const guestData = event.data;
+    if (!guestData.name || !guestData.contactNumber) return;
 
     try {
-      const layoutId = this.currentLayoutId()!;
-      const seatId = this.selectedSeat()!.id;
+      const isEditing = this.selectedGuest() && this.selectedGuest()?.id;
       
-      // Find section from layout
-      const layout = await this.seatingService.getSeatingLayoutBySection(
-        this.leftLayout()?.id === layoutId ? 'left' : 'right'
-      );
+      // Check if we're editing an existing guest
+      if (isEditing) {
+        // Check if type changed (conversion needed)
+        if (event.type === 'member') {
+          // Convert guest to member (skip confirmation since it's from edit form)
+          await this.convertGuestToMember(this.selectedGuest()!, true);
+        } else {
+          // Update existing guest (same type)
+          await this.seatingService.updateGuest(this.selectedGuest()!.id!, guestData);
+          this.showMessage(`Guest "${guestData.name}" updated successfully!`, 'success');
+        }
+        await this.loadGuests();
+        await this.loadMembers(); // Reload members in case of conversion
+        this.closeGuestModal();
+        return;
+      }
+
+      // Check if this is a guest registration with seat assignment
+      const hasSelectedSeat = this.selectedSeat() && this.currentLayoutId();
       
-      if (!layout) return;
+      if (hasSelectedSeat) {
+        // Guest registration from seat assignment
+        const layoutId = this.currentLayoutId()!;
+        const seatId = this.selectedSeat()!.id;
+        
+        // Find section from layout
+        const layout = await this.seatingService.getSeatingLayoutBySection(
+          this.leftLayout()?.id === layoutId ? 'left' : 'right'
+        );
+        
+        if (!layout) return;
 
-      // Register guest
-      const guest: Guest = {
-        name: guestData.name,
-        contactNumber: guestData.contactNumber,
-        email: guestData.email,
-        seatId: seatId,
-        section: layout.section
-      };
+        // Register guest with seat assignment
+        const guest: Guest = {
+          name: guestData.name,
+          contactNumber: guestData.contactNumber,
+          email: guestData.email,
+          seatId: seatId,
+          section: layout.section
+        };
 
-      const guestId = await this.seatingService.registerGuest(guest);
+        const guestId = await this.seatingService.registerGuest(guest);
+        guest.id = guestId; // Add ID to guest object
 
-      // Assign seat to guest
-      await this.seatingService.assignSeatToGuest(layoutId, seatId, guest, guestId);
+        // If event is selected, use event-based assignment to record attendance
+        if (this.currentEventId()) {
+          await this.seatingService.assignSeatToGuestWithEvent(
+            layoutId,
+            seatId,
+            guest,
+            this.currentEventId()!
+          );
+        } else {
+          // Regular assignment without event
+          await this.seatingService.assignSeatToGuest(layoutId, seatId, guest, guestId);
+        }
 
-      this.showMessage(`Seat assigned to ${guestData.name}!`, 'success');
-      await this.loadLayouts();
+        const eventMsg = this.currentEventId() ? ' and attendance recorded' : '';
+        this.showMessage(`Seat assigned to ${guestData.name}${eventMsg}!`, 'success');
+        await this.loadLayouts(false); // Don't show loading skeleton
+      } else {
+        // Guest registration without seat assignment (from Guests tab)
+        const guest: Guest = {
+          name: guestData.name,
+          contactNumber: guestData.contactNumber,
+          email: guestData.email,
+          seatId: '', // No seat assigned yet
+          section: '' // No section assigned yet
+        };
+
+        await this.seatingService.registerGuest(guest);
+        this.showMessage(`Guest "${guestData.name}" registered successfully!`, 'success');
+      }
+
       await this.loadGuests();
+      await this.updateAvailableGuests();
       this.closeGuestModal();
     } catch (error) {
-      console.error('Error registering guest:', error);
-      this.showMessage('Error registering guest. Please try again.', 'error');
+      console.error('Error with guest operation:', error);
+      this.showMessage('Error processing guest. Please try again.', 'error');
     }
   }
 
@@ -886,6 +1306,10 @@ export class AdminDashboardComponent implements OnInit {
     this.showMemberSearchModal.set(false);
   }
 
+  closeGuestSearchModal() {
+    this.showGuestSearchModal.set(false);
+  }
+
   closeGuestModal() {
     this.showGuestModal.set(false);
   }
@@ -895,8 +1319,64 @@ export class AdminDashboardComponent implements OnInit {
     try {
       const allEvents = await this.seatingService.getEvents();
       this.events.set(allEvents);
+      
+      // Check if currently selected event still exists
+      const currentId = this.currentEventId();
+      if (currentId) {
+        const stillExists = allEvents.some(e => e.id === currentId);
+        if (!stillExists) {
+          // Clear the selection if the event was deleted
+          this.currentEventId.set(null);
+          await this.loadLayouts(); // Clear the layouts
+        }
+      }
+      
+      // Auto-select nearest upcoming/active Sunday Service when on seating tab
+      // and no event is currently selected
+      if (this.activeTab() === 'seating' && !this.currentEventId()) {
+        await this.autoSelectSundayService();
+      }
     } catch (error) {
       console.error('Error loading events:', error);
+    }
+  }
+
+  async autoSelectSundayService(force = false) {
+    const allEvents = this.events();
+    
+    // Filter Sunday Service events that are upcoming or ongoing
+    const sundayServices = allEvents.filter(e => 
+      e.isSundayService && 
+      (e.status === 'upcoming' || e.status === 'ongoing')
+    );
+
+    if (sundayServices.length === 0) {
+      // No Sunday Services available - clear selection if forced or if current selection is invalid
+      if (force) {
+        this.currentEventId.set(null);
+        await this.loadLayouts(); // Clear layouts
+      }
+      return;
+    }
+
+    // Sort by date to find the nearest one
+    const sortedServices = sundayServices.sort((a, b) => {
+      const dateA = new Date(a.date);
+      const dateB = new Date(b.date);
+      
+      // If dates are the same, sort by time
+      if (dateA.getTime() === dateB.getTime()) {
+        return a.time.localeCompare(b.time);
+      }
+      
+      return dateA.getTime() - dateB.getTime();
+    });
+
+    // Select the nearest one (force update or if different from current selection)
+    const nearestService = sortedServices[0];
+    if (nearestService.id && (force || nearestService.id !== this.currentEventId())) {
+      this.currentEventId.set(nearestService.id);
+      await this.onEventChange();
     }
   }
 
@@ -911,10 +1391,29 @@ export class AdminDashboardComponent implements OnInit {
   }
 
   viewEventSeating(event: Event) {
+    // Update filter based on event status
+    if (event.status === 'upcoming' || event.status === 'ongoing') {
+      this.eventStatusFilter.set('active');
+    } else if (event.status === 'completed') {
+      this.eventStatusFilter.set('completed');
+    } else if (event.status === 'cancelled') {
+      this.eventStatusFilter.set('canceled');
+    }
+    
     // Switch to seating tab and set the event
     this.currentEventId.set(event.id || null);
     this.activeTab.set('seating');
     this.loadLayouts();
+  }
+
+  async onSundayServiceConfigSaved(config: any) {
+    this.toastService.success('Sunday Service settings saved successfully');
+    await this.loadEvents();
+    
+    // Auto-select the newly created Sunday Service if on seating tab
+    if (this.activeTab() === 'seating') {
+      await this.autoSelectSundayService(true); // Force update to select newest service
+    }
   }
 
   async deleteEvent(event: Event) {
@@ -982,6 +1481,168 @@ export class AdminDashboardComponent implements OnInit {
     this.showMemberActivityModal.set(false);
   }
 
+  // Guest Management Methods
+  openGuestRegistration() {
+    this.selectedGuest.set(null);
+    this.showGuestModal.set(true);
+  }
+
+  editGuest(guest: Guest) {
+    // For now, editing a guest opens the registration modal with guest data
+    // You could create a dedicated edit modal if needed
+    this.selectedGuest.set(guest);
+    // We'll need to pass selected guest to registration component to pre-fill
+    this.showGuestModal.set(true);
+  }
+
+  async openGuestActivity(guest: Guest) {
+    this.selectedGuest.set(guest);
+    this.showGuestActivityModal.set(true);
+  }
+
+  closeGuestActivityModal() {
+    this.showGuestActivityModal.set(false);
+  }
+
+  async deleteGuest(guest: Guest) {
+    if (!guest.id) return;
+    
+    if (confirm(`Are you sure you want to delete guest "${guest.name}"?`)) {
+      try {
+        await this.seatingService.deleteGuest(guest.id);
+        this.showMessage(`Guest "${guest.name}" deleted successfully!`, 'success');
+        await this.loadGuests();
+      } catch (error) {
+        console.error('Error deleting guest:', error);
+        this.showMessage('Error deleting guest. Please try again.', 'error');
+      }
+    }
+  }
+
+  async convertGuestToMember(guest: Guest, skipConfirmation = false) {
+    if (!guest.id) return;
+
+    const shouldConvert = skipConfirmation || confirm(`Convert "${guest.name}" from Guest to Member? This will create a new member record.`);
+    
+    if (shouldConvert) {
+      try {
+        // Create new member from guest data
+        const newMember: Member = {
+          name: guest.name,
+          contactNumber: guest.contactNumber,
+          email: guest.email,
+          status: 'active',
+          currentSeatId: guest.seatId,
+          membershipDate: new Date()
+        };
+
+        const memberId = await this.seatingService.addMember(newMember);
+        
+        // Update all seat assignments from guest to member
+        if (guest.seatId) {
+          const layouts = await this.seatingService.getSeatingLayouts();
+          for (const layout of layouts) {
+            for (const seat of layout.seats) {
+              if (seat.guestId === guest.id) {
+                // Update seat to reference member instead of guest
+                await this.seatingService.assignSeatToMember(layout.id!, seat.id, newMember);
+              }
+            }
+          }
+        }
+        
+        // Transfer attendance records from guest to member
+        const activity = await this.seatingService.getGuestActivity(guest.id);
+        for (const attendance of activity.attendance) {
+          // Create new attendance record for member
+          const memberAttendance = {
+            eventId: attendance.eventId,
+            attendeeType: 'member' as const,
+            memberId: memberId,
+            memberName: guest.name,
+            seatId: attendance.seatId,
+            section: attendance.section,
+            status: attendance.status
+          };
+          await this.seatingService.recordAttendance(memberAttendance);
+        }
+
+        // Delete the guest record
+        await this.seatingService.deleteGuest(guest.id);
+
+        this.showMessage(`Successfully converted "${guest.name}" to member!`, 'success');
+        await this.loadGuests();
+        await this.loadMembers();
+        await this.loadLayouts(false); // Reload layouts to reflect the change - no loading skeleton
+      } catch (error) {
+        console.error('Error converting guest to member:', error);
+        this.showMessage('Error converting to member. Please try again.', 'error');
+      }
+    }
+  }
+
+  async convertMemberToGuest(member: Member, skipConfirmation = false) {
+    if (!member.id) return;
+
+    const shouldConvert = skipConfirmation || confirm(`Convert "${member.name}" from Member to Guest? Member status and join date will be lost.`);
+    
+    if (shouldConvert) {
+      try {
+        // Create new guest from member data
+        const newGuest: Guest = {
+          name: member.name,
+          contactNumber: member.contactNumber,
+          email: member.email,
+          seatId: member.currentSeatId || '',
+          section: 'left' // Default section, will be updated if needed
+        };
+
+        const guestId = await this.seatingService.registerGuest(newGuest);
+        
+        // Update all seat assignments from member to guest
+        if (member.currentSeatId) {
+          const layouts = await this.seatingService.getSeatingLayouts();
+          for (const layout of layouts) {
+            for (const seat of layout.seats) {
+              if (seat.memberId === member.id) {
+                // Update seat to reference guest instead of member
+                newGuest.section = layout.section; // Use actual section from layout
+                await this.seatingService.assignSeatToGuest(layout.id!, seat.id, newGuest, guestId);
+              }
+            }
+          }
+        }
+        
+        // Transfer attendance records from member to guest
+        const activity = await this.seatingService.getMemberActivity(member.id);
+        for (const attendance of activity.attendance) {
+          // Create new attendance record for guest
+          const guestAttendance = {
+            eventId: attendance.eventId,
+            attendeeType: 'guest' as const,
+            guestId: guestId,
+            guestName: member.name,
+            seatId: attendance.seatId,
+            section: attendance.section,
+            status: attendance.status
+          };
+          await this.seatingService.recordAttendance(guestAttendance);
+        }
+
+        // Delete the member record
+        await this.seatingService.deleteMember(member.id);
+
+        this.showMessage(`Successfully converted "${member.name}" to guest!`, 'success');
+        await this.loadMembers();
+        await this.loadGuests();
+        await this.loadLayouts(false); // Reload layouts to reflect the change - no loading skeleton
+      } catch (error) {
+        console.error('Error converting member to guest:', error);
+        this.showMessage('Error converting to guest. Please try again.', 'error');
+      }
+    }
+  }
+
   formatEventDate(timestamp: any): string {
     if (!timestamp) return '';
     const date = timestamp.toDate ? timestamp.toDate() : new Date(timestamp);
@@ -990,6 +1651,11 @@ export class AdminDashboardComponent implements OnInit {
       day: 'numeric', 
       year: 'numeric' 
     });
+  }
+
+  // Handle banner image errors by falling back to text banner
+  onBannerImageError(event: any) {
+    event.target.style.display = 'none';
   }
 
   getEventStatusClass(status: string): string {

@@ -10,7 +10,8 @@ import {
   getDoc,
   query,
   where,
-  serverTimestamp
+  serverTimestamp,
+  setDoc
 } from '@angular/fire/firestore';
 import { SeatingLayout, Guest, Seat, Member, Event, Attendance } from '../models/seat.model';
 
@@ -200,8 +201,47 @@ export class SeatingService {
   }
 
   async deleteGuest(id: string): Promise<void> {
+    // First, get the guest to find their seat assignment
+    const guest = await this.getGuestById(id);
+    
+    if (guest) {
+      // If guest has a seat, unassign it from all layouts
+      if (guest.seatId) {
+        const layouts = await this.getSeatingLayouts();
+        for (const layout of layouts) {
+          const seatExists = layout.seats.some(s => s.id === guest.seatId && s.guestId === id);
+          if (seatExists && layout.id) {
+            // Unassign the seat (this will also remove attendance records)
+            await this.unassignSeat(layout.id, guest.seatId);
+          }
+        }
+      }
+      
+      // Remove any remaining attendance records for this guest
+      const attendanceCollection = collection(this.firestore, 'attendance');
+      const q = query(attendanceCollection, where('guestId', '==', id));
+      const snapshot = await getDocs(q);
+      const deletePromises = snapshot.docs.map(doc => deleteDoc(doc.ref));
+      await Promise.all(deletePromises);
+    }
+    
+    // Finally, delete the guest record
     const guestDoc = doc(this.firestore, 'guests', id);
     await deleteDoc(guestDoc);
+  }
+
+  async updateGuest(id: string, guest: Partial<Guest>): Promise<void> {
+    const guestDoc = doc(this.firestore, 'guests', id);
+    
+    // Create clean update object without undefined values
+    const updateData: any = {};
+    if (guest.name !== undefined) updateData.name = guest.name;
+    if (guest.contactNumber !== undefined) updateData.contactNumber = guest.contactNumber;
+    if (guest.email !== undefined) updateData.email = guest.email;
+    if (guest.seatId !== undefined) updateData.seatId = guest.seatId;
+    if (guest.section !== undefined) updateData.section = guest.section;
+    
+    await updateDoc(guestDoc, updateData);
   }
 
   async clearAllGuests(): Promise<void> {
@@ -267,6 +307,31 @@ export class SeatingService {
   }
 
   async deleteMember(id: string): Promise<void> {
+    // First, get the member to find their seat assignment
+    const member = await this.getMemberById(id);
+    
+    if (member) {
+      // If member has a seat, unassign it from all layouts
+      if (member.currentSeatId) {
+        const layouts = await this.getSeatingLayouts();
+        for (const layout of layouts) {
+          const seatExists = layout.seats.some(s => s.id === member.currentSeatId && s.memberId === id);
+          if (seatExists && layout.id) {
+            // Unassign the seat (this will also remove attendance records)
+            await this.unassignSeat(layout.id, member.currentSeatId);
+          }
+        }
+      }
+      
+      // Remove any remaining attendance records for this member
+      const attendanceCollection = collection(this.firestore, 'attendance');
+      const q = query(attendanceCollection, where('memberId', '==', id));
+      const snapshot = await getDocs(q);
+      const deletePromises = snapshot.docs.map(doc => deleteDoc(doc.ref));
+      await Promise.all(deletePromises);
+    }
+    
+    // Finally, delete the member record
     const memberDoc = doc(this.firestore, 'members', id);
     await deleteDoc(memberDoc);
   }
@@ -587,6 +652,7 @@ export class SeatingService {
     if (member.id && seat && layout) {
       const attendance: Attendance = {
         eventId,
+        attendeeType: 'member',
         memberId: member.id,
         memberName: member.name,
         seatId,
@@ -595,6 +661,60 @@ export class SeatingService {
       };
       await this.recordAttendance(attendance);
     }
+  }
+
+  // Assign seat to guest with event and attendance tracking
+  async assignSeatToGuestWithEvent(
+    layoutId: string, 
+    seatId: string, 
+    guest: Guest, 
+    eventId: string
+  ): Promise<void> {
+    // Assign seat to guest
+    await this.assignSeatToGuest(layoutId, seatId, guest, guest.id || '');
+    
+    // Record attendance - find the layout to get section info
+    const layouts = await this.getSeatingLayouts();
+    const layout = layouts.find(l => l.id === layoutId);
+    const seat = layout?.seats.find(s => s.id === seatId);
+    
+    if (guest.id && seat && layout) {
+      const attendance: Attendance = {
+        eventId,
+        attendeeType: 'guest',
+        guestId: guest.id,
+        guestName: guest.name,
+        seatId,
+        section: layout.section,
+        status: 'registered'
+      };
+      await this.recordAttendance(attendance);
+    }
+  }
+
+  // Get guest activity (events attended)
+  async getGuestActivity(guestId: string): Promise<{ events: Event[], attendance: Attendance[] }> {
+    const attendanceCollection = collection(this.firestore, 'attendance');
+    const q = query(
+      attendanceCollection,
+      where('attendeeType', '==', 'guest'),
+      where('guestId', '==', guestId)
+    );
+    const snapshot = await getDocs(q);
+    const attendance = snapshot.docs.map(doc => ({
+      id: doc.id,
+      ...doc.data()
+    } as Attendance));
+
+    const eventIds = [...new Set(attendance.map(a => a.eventId))];
+    
+    const events: Event[] = [];
+    for (const eventId of eventIds) {
+      const event = await this.getEventById(eventId);
+      if (event) events.push(event);
+    }
+    
+    return { events, attendance };
   }
 
   // Get members already assigned to seats in a specific event
@@ -611,6 +731,22 @@ export class SeatingService {
     }
     
     return [...new Set(assignedMemberIds)]; // Remove duplicates
+  }
+
+  // Get guests already assigned to seats in a specific event
+  async getGuestsAssignedToEvent(eventId: string): Promise<string[]> {
+    const layouts = await this.getSeatingLayoutsByEvent(eventId);
+    const assignedGuestIds: string[] = [];
+    
+    for (const layout of layouts) {
+      for (const seat of layout.seats) {
+        if (seat.status === 'occupied' && seat.guestId) {
+          assignedGuestIds.push(seat.guestId);
+        }
+      }
+    }
+    
+    return [...new Set(assignedGuestIds)]; // Remove duplicates
   }
 
   // Unassign seat - make it available again
@@ -631,6 +767,7 @@ export class SeatingService {
 
     const seat = layout.seats[seatIndex];
     const memberId = seat.memberId;
+    const guestId = seat.guestId;
     const eventId = layout.eventId;
     
     // Create clean seat object
@@ -659,9 +796,27 @@ export class SeatingService {
         await updateDoc(memberDoc.ref, { currentSeatId: null });
       }
 
-      // Remove attendance record if this is for an event
-      if (eventId && memberId) {
+      // Remove member attendance record if this is for an event
+      if (eventId) {
         await this.removeAttendanceRecord(eventId, memberId, seatId);
+      }
+    }
+
+    // Update guest's seatId and section to empty
+    if (guestId) {
+      const guestDoc = doc(this.firestore, 'guests', guestId);
+      const guestSnapshot = await getDoc(guestDoc);
+      
+      if (guestSnapshot.exists()) {
+        await updateDoc(guestDoc, { 
+          seatId: '', 
+          section: '' 
+        });
+      }
+
+      // Remove guest attendance record if this is for an event
+      if (eventId) {
+        await this.removeGuestAttendanceRecord(eventId, guestId, seatId);
       }
     }
   }
@@ -680,5 +835,293 @@ export class SeatingService {
     // Delete all matching attendance records
     const deletePromises = snapshot.docs.map(doc => deleteDoc(doc.ref));
     await Promise.all(deletePromises);
+  }
+
+  // Remove attendance record for a specific guest, event, and seat
+  async removeGuestAttendanceRecord(eventId: string, guestId: string, seatId: string): Promise<void> {
+    const attendanceCollection = collection(this.firestore, 'attendance');
+    const q = query(
+      attendanceCollection,
+      where('eventId', '==', eventId),
+      where('guestId', '==', guestId),
+      where('seatId', '==', seatId)
+    );
+    const snapshot = await getDocs(q);
+    
+    // Delete all matching attendance records
+    const deletePromises = snapshot.docs.map(doc => deleteDoc(doc.ref));
+    await Promise.all(deletePromises);
+  }
+
+  // ========================================
+  // Sunday Service Auto-Creation Methods
+  // ========================================
+
+  async getSundayServices(): Promise<Event[]> {
+    const eventsCollection = collection(this.firestore, 'events');
+    const q = query(eventsCollection, where('isSundayService', '==', true));
+    const snapshot = await getDocs(q);
+    
+    const services = snapshot.docs.map(doc => ({
+      id: doc.id,
+      ...doc.data()
+    } as Event));
+    
+    // Sort by date descending (newest first)
+    return services.sort((a, b) => {
+      const dateA = a.date?.toDate?.() || new Date(a.date);
+      const dateB = b.date?.toDate?.() || new Date(b.date);
+      return dateB.getTime() - dateA.getTime();
+    });
+  }
+
+  async getSundayServiceConfig(): Promise<any> {
+    const configDoc = doc(this.firestore, 'settings', 'sundayServiceConfig');
+    const snapshot = await getDoc(configDoc);
+    
+    if (snapshot.exists()) {
+      return { id: snapshot.id, ...snapshot.data() };
+    }
+    
+    // Return default config
+    return this.getDefaultSundayServiceConfig();
+  }
+
+  private getDefaultSundayServiceConfig(): any {
+    return {
+      version: 1,
+      enabled: true,
+      multiServiceEnabled: false,
+      namingStyle: 'descriptive',
+      serviceSlots: [
+        {
+          id: '1',
+          time: '08:30',
+          label: 'Morning',
+          duration: 120,
+          enabled: true
+        }
+      ],
+      defaultLayout: {
+        leftRows: 8,
+        leftColumns: 5,
+        rightRows: 8,
+        rightColumns: 5
+      },
+      specialSundays: [],
+      updatedAt: new Date()
+    };
+  }
+
+  async saveSundayServiceConfig(config: any): Promise<void> {
+    const configDoc = doc(this.firestore, 'settings', 'sundayServiceConfig');
+    config.version = (config.version || 0) + 1;
+    config.updatedAt = serverTimestamp();
+    
+    // Use setDoc with merge to create or update
+    await setDoc(configDoc, config, { merge: true });
+  }
+
+  async ensureCurrentWeekSundayService(): Promise<void> {
+    const config = await this.getSundayServiceConfig();
+    
+    if (!config.enabled) return;
+    
+    const targetSunday = this.getNextSunday(new Date());
+    const specialInfo = this.findSpecialSunday(targetSunday, config.specialSundays);
+    
+    // In single service mode, only use the first enabled slot
+    // In multi-service mode, use all enabled slots
+    let slotsToCreate;
+    if (config.multiServiceEnabled) {
+      slotsToCreate = config.serviceSlots.filter((s: any) => s.enabled);
+    } else {
+      // Single service mode - only create one service (first enabled slot)
+      const firstEnabled = config.serviceSlots.find((s: any) => s.enabled);
+      slotsToCreate = firstEnabled ? [firstEnabled] : [];
+    }
+    
+    for (const slot of slotsToCreate) {
+      const exists = await this.sundayServiceExists(targetSunday, slot.time);
+      
+      if (!exists) {
+        await this.createSundayServiceFromSlot(
+          targetSunday,
+          slot,
+          config,
+          specialInfo
+        );
+      }
+    }
+    
+    await this.autoCompletePastSundayServices();
+  }
+
+  private getNextSunday(fromDate: Date): Date {
+    const date = new Date(fromDate);
+    const day = date.getDay();
+    
+    if (day === 0) {
+      // Today is Sunday - check if we should use today or next week
+      const now = new Date();
+      if (date.toDateString() === now.toDateString() && now.getHours() < 11) {
+        return date; // Still current Sunday
+      }
+      date.setDate(date.getDate() + 7); // Next Sunday
+    } else {
+      // Move to next Sunday
+      date.setDate(date.getDate() + (7 - day));
+    }
+    
+    date.setHours(8, 30, 0, 0);
+    return date;
+  }
+
+  private findSpecialSunday(targetDate: Date, specialSundays: any[]): any | null {
+    if (!specialSundays || specialSundays.length === 0) return null;
+    
+    const targetStr = targetDate.toISOString().split('T')[0];
+    
+    return specialSundays.find(special => {
+      const specialDate = special.date?.toDate?.() || new Date(special.date);
+      const specialStr = specialDate.toISOString().split('T')[0];
+      return specialStr === targetStr;
+    }) || null;
+  }
+
+  private async sundayServiceExists(targetSunday: Date, time: string): Promise<boolean> {
+    const startOfDay = new Date(targetSunday);
+    startOfDay.setHours(0, 0, 0, 0);
+    
+    const endOfDay = new Date(targetSunday);
+    endOfDay.setHours(23, 59, 59, 999);
+    
+    const eventsCollection = collection(this.firestore, 'events');
+    const q = query(
+      eventsCollection,
+      where('isSundayService', '==', true),
+      where('time', '==', time)
+    );
+    const snapshot = await getDocs(q);
+    
+    // Check if any event matches the target date
+    return snapshot.docs.some(doc => {
+      const event = doc.data() as Event;
+      const eventDate = event.date?.toDate?.() || new Date(event.date);
+      return eventDate >= startOfDay && eventDate <= endOfDay;
+    });
+  }
+
+  private async createSundayServiceFromSlot(
+    date: Date,
+    slot: any,
+    config: any,
+    special?: any
+  ): Promise<string> {
+    const name = this.generateSundayServiceName(date, slot, config, special);
+    
+    const event: Event = {
+      name,
+      date: date,
+      time: slot.time,
+      duration: slot.duration,
+      status: 'upcoming',
+      isSundayService: true,
+      serviceLabel: slot.label,
+      autoGenerated: true,
+      generatedFromConfigId: `v${config.version}`,
+      createdAt: serverTimestamp()
+    };
+    
+    // Add default image - prioritize slot image, then global default
+    if (slot.imageUrl || config.defaultImageUrl) {
+      event.imageUrl = slot.imageUrl || config.defaultImageUrl;
+    }
+    
+    if (special) {
+      event.isSpecial = true;
+      event.specialName = special.name;
+      event.specialPrefix = special.prefix;
+    }
+    
+    const createdId = await this.createEvent(event);
+    
+    // Create default seating layout for this Sunday Service
+    if (config.defaultLayout) {
+      await this.createDefaultLayoutForEvent(createdId, config.defaultLayout);
+    }
+    
+    return createdId;
+  }
+
+  private async createDefaultLayoutForEvent(eventId: string, layoutConfig: any): Promise<void> {
+    // Create left section
+    const leftSeats = this.generateSeats(layoutConfig.leftRows, layoutConfig.leftColumns, 'left');
+    const leftLayout: SeatingLayout = {
+      section: 'left',
+      rows: layoutConfig.leftRows,
+      columns: layoutConfig.leftColumns,
+      seats: leftSeats,
+      eventId: eventId
+    };
+    await this.createSeatingLayout(leftLayout);
+
+    // Create right section
+    const rightSeats = this.generateSeats(layoutConfig.rightRows, layoutConfig.rightColumns, 'right');
+    const rightLayout: SeatingLayout = {
+      section: 'right',
+      rows: layoutConfig.rightRows,
+      columns: layoutConfig.rightColumns,
+      seats: rightSeats,
+      eventId: eventId
+    };
+    await this.createSeatingLayout(rightLayout);
+  }
+
+  private generateSundayServiceName(
+    date: Date,
+    slot: any,
+    config: any,
+    special?: any
+  ): string {
+    const dateStr = this.formatEventDate(date);
+    let name = special?.prefix || '';
+    
+    name += 'Sunday Service';
+    
+    if (config.multiServiceEnabled) {
+      if (config.namingStyle === 'time-based') {
+        name += ` (${slot.label})`;
+      } else {
+        name += ` - ${slot.label}`;
+      }
+    }
+    
+    name += ` - ${dateStr}`;
+    
+    return name;
+  }
+
+  private formatEventDate(date: Date): string {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 
+                    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const month = months[date.getMonth()];
+    const day = date.getDate();
+    const year = date.getFullYear();
+    return `${month} ${day}, ${year}`;
+  }
+
+  private async autoCompletePastSundayServices(): Promise<void> {
+    const events = await this.getSundayServices();
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    
+    for (const event of events) {
+      const eventDate = event.date?.toDate?.() || new Date(event.date);
+      
+      if (event.status === 'upcoming' && eventDate < today) {
+        await this.updateEvent(event.id!, { status: 'completed' });
+      }
+    }
   }
 }
