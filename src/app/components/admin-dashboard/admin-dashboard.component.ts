@@ -3,7 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { SeatingService } from '../../services/seating.service';
 import { ToastService } from '../../services/toast.service';
-import { SeatingLayout, Guest, Seat, Member, Event } from '../../models/seat.model';
+import { SeatingLayout, Guest, Seat, Member, Event, Attendance } from '../../models/seat.model';
 import { SeatGridComponent } from '../seat-grid/seat-grid.component';
 import { MemberRegistrationComponent } from '../member-registration/member-registration.component';
 import { SeatAssignmentModalComponent } from '../seat-assignment-modal/seat-assignment-modal.component';
@@ -16,6 +16,7 @@ import { GuestActivityComponent } from '../guest-activity/guest-activity.compone
 import { ToastContainerComponent } from '../toast-container/toast-container.component';
 import { SundayServicesListComponent } from '../sunday-services-list/sunday-services-list.component';
 import { SundayServiceConfigComponent } from '../sunday-service-config/sunday-service-config.component';
+import { WorkerCheckinComponent } from '../worker-checkin/worker-checkin.component';
 
 @Component({
   selector: 'app-admin-dashboard',
@@ -34,7 +35,8 @@ import { SundayServiceConfigComponent } from '../sunday-service-config/sunday-se
     GuestActivityComponent,
     ToastContainerComponent,
     SundayServicesListComponent,
-    SundayServiceConfigComponent
+    SundayServiceConfigComponent,
+    WorkerCheckinComponent
   ],
   template: `
     <div class="min-h-screen bg-gray-100 p-6">
@@ -152,6 +154,18 @@ import { SundayServiceConfigComponent } from '../sunday-service-config/sunday-se
         </div>
 
         @if (currentEventId()) {
+          <!-- Worker Check-in Section -->
+          <app-worker-checkin
+            [eventId]="currentEventId()!"
+            [members]="members()"
+            [guests]="guests()"
+            [workers]="workers()"
+            [seatedAttendees]="seatedAttendees()"
+            (workerCheckedIn)="onWorkerCheckedIn($event)"
+            (workerRemoved)="onWorkerRemoved($event)"
+            (workerAssignSeat)="onWorkerAssignSeat($event)"
+          ></app-worker-checkin>
+
           <!-- Layout Builder - Only show if no layout exists -->
           @if (!hasLayout()) {
             <div class="bg-white rounded-lg shadow-lg p-6 mb-8">
@@ -228,6 +242,15 @@ import { SundayServiceConfigComponent } from '../sunday-service-config/sunday-se
             <div class="flex justify-between items-center mb-6">
               <h2 class="text-2xl font-bold text-gray-800">Seat Map</h2>
               <div class="flex gap-4">
+                @if (hasLayout() && !isEventCompleted()) {
+                  <button
+                    (click)="showExtraSeatsModal.set(true)"
+                    class="bg-green-600 text-white py-2 px-4 rounded-lg hover:bg-green-700 transition-colors flex items-center gap-2"
+                  >
+                    <span>➕</span>
+                    <span>Add Extra Seats</span>
+                  </button>
+                }
                 <button
                   (click)="loadLayouts()"
                   class="bg-gray-600 text-white py-2 px-4 rounded-lg hover:bg-gray-700 transition-colors"
@@ -256,7 +279,7 @@ import { SundayServiceConfigComponent } from '../sunday-service-config/sunday-se
           </div>
 
           <!-- Legend -->
-          <div class="flex gap-6 mb-6">
+          <div class="flex gap-6 mb-6 flex-wrap">
             <div class="flex items-center gap-2">
               <div class="w-8 h-8 bg-green-500 rounded border-2 border-green-600"></div>
               <span class="text-sm text-gray-700">Available</span>
@@ -268,6 +291,12 @@ import { SundayServiceConfigComponent } from '../sunday-service-config/sunday-se
             <div class="flex items-center gap-2">
               <div class="w-8 h-8 bg-red-500 rounded border-2 border-red-600"></div>
               <span class="text-sm text-gray-700">Guest</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <div class="w-8 h-8 bg-green-500 rounded border-2 border-dashed border-green-600 relative">
+                <span class="absolute -top-1 -right-1 bg-yellow-400 text-yellow-900 text-[8px] px-1 rounded-full font-bold">+</span>
+              </div>
+              <span class="text-sm text-gray-700">Extra Seat</span>
             </div>
           </div>
 
@@ -656,6 +685,80 @@ import { SundayServiceConfigComponent } from '../sunday-service-config/sunday-se
         (cancelled)="closeGuestActivityModal()"
       />
 
+      <!-- Extra Seats Modal -->
+      @if (showExtraSeatsModal()) {
+        <div class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div class="bg-white rounded-lg p-6 max-w-lg w-full mx-4">
+            <div class="flex justify-between items-center mb-4">
+              <h2 class="text-2xl font-bold text-gray-800">➕ Add Extra Seats</h2>
+              <button (click)="closeExtraSeatsModal()" class="text-gray-500 hover:text-gray-700 text-2xl">&times;</button>
+            </div>
+            
+            <p class="text-sm text-gray-600 mb-6">Add temporary extra seats at the back (e.g., folding chairs, extra row)</p>
+            
+            <div class="space-y-4">
+              <div>
+                <label class="block text-sm font-medium text-gray-700 mb-2">Section</label>
+                <select
+                  [(ngModel)]="extraSeatSection"
+                  class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent"
+                >
+                  @if (leftLayout()) {
+                    <option value="left">Left Section</option>
+                  }
+                  @if (rightLayout()) {
+                    <option value="right">Right Section</option>
+                  }
+                </select>
+              </div>
+
+              <div>
+                <label class="block text-sm font-medium text-gray-700 mb-2">Number of Seats</label>
+                <input
+                  type="number"
+                  [(ngModel)]="extraSeatCount"
+                  placeholder="e.g., 3"
+                  min="1"
+                  max="10"
+                  class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent"
+                />
+                <p class="text-xs text-gray-500 mt-1">Maximum 10 seats per addition</p>
+              </div>
+
+              <div>
+                <label class="block text-sm font-medium text-gray-700 mb-2">Position at Back Row</label>
+                <select
+                  [(ngModel)]="extraSeatPosition"
+                  class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent"
+                >
+                  <option value="left">Left Side</option>
+                  <option value="right">Right Side</option>
+                </select>
+                <p class="text-xs text-gray-500 mt-1">Seats will be added to the left or right side of a new back row</p>
+              </div>
+
+              <div class="flex gap-3 pt-4">
+                <button
+                  (click)="closeExtraSeatsModal()"
+                  class="flex-1 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  (click)="addExtraSeats()"
+                  [disabled]="!extraSeatCount || extraSeatCount < 1"
+                  [class.opacity-50]="!extraSeatCount || extraSeatCount < 1"
+                  [class.cursor-not-allowed]="!extraSeatCount || extraSeatCount < 1"
+                  class="flex-1 bg-green-600 text-white py-2 px-4 rounded-lg hover:bg-green-700 transition-colors disabled:hover:bg-green-600"
+                >
+                  Add Seats
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      }
+
       @if (showSundayServiceConfig()) {
         <app-sunday-service-config
           (close)="showSundayServiceConfig.set(false)"
@@ -680,6 +783,11 @@ export class AdminDashboardComponent implements OnInit {
   rightRows = 8;
   rightColumns = 5;
 
+  // Extra seats configuration
+  extraSeatSection: 'left' | 'right' = 'left';
+  extraSeatCount = 3;
+  extraSeatPosition: 'left' | 'right' = 'left';
+
   // Data signals
   leftLayout = signal<SeatingLayout | null>(null);
   rightLayout = signal<SeatingLayout | null>(null);
@@ -687,6 +795,8 @@ export class AdminDashboardComponent implements OnInit {
   members = signal<Member[]>([]);
   availableMembers = signal<Member[]>([]); // Members not assigned in current event
   availableGuests = signal<Guest[]>([]); // Guests not assigned in current event
+  workers = signal<Attendance[]>([]); // Workers checked in for current event
+  seatedAttendees = signal<Attendance[]>([]); // Seated attendees for current event
   events = signal<Event[]>([]);
   eventStatusFilter = signal<'active' | 'completed' | 'canceled'>('active'); // Filter for events
   message = signal<{ text: string; type: 'success' | 'error' } | null>(null);
@@ -719,12 +829,14 @@ export class AdminDashboardComponent implements OnInit {
   showEventModal = signal(false);
   showMemberActivityModal = signal(false);
   showGuestActivityModal = signal(false);
+  showExtraSeatsModal = signal(false);
 
   // Selection states
   selectedMember = signal<Member | null>(null);
   selectedGuest = signal<Guest | null>(null);
   selectedSeat = signal<{ id: string; row: number; column: number } | null>(null);
   selectedSeatData = signal<Seat | null>(null);
+  selectedWorkerAttendance: Attendance | null = null; // Worker being assigned a seat
   selectedEvent = signal<Event | null>(null);
   currentLayoutId = signal<string | null>(null);
   currentEventId = signal<string | null>(null); // For active event context
@@ -810,6 +922,52 @@ export class AdminDashboardComponent implements OnInit {
     }
   }
 
+  async addExtraSeats() {
+    if (!this.extraSeatCount || this.extraSeatCount < 1) {
+      this.showMessage('Please enter a valid number of seats.', 'error');
+      return;
+    }
+
+    try {
+      // Determine which layout to add seats to
+      const targetLayout = this.extraSeatSection === 'left' ? this.leftLayout() : this.rightLayout();
+      
+      console.log('Adding extra seats:', {
+        section: this.extraSeatSection,
+        count: this.extraSeatCount,
+        position: this.extraSeatPosition,
+        targetLayout: targetLayout
+      });
+      
+      if (!targetLayout || !targetLayout.id) {
+        this.showMessage(`No ${this.extraSeatSection} section layout found. Please create a layout first.`, 'error');
+        return;
+      }
+
+      await this.seatingService.addExtraSeats(
+        targetLayout.id,
+        this.extraSeatCount,
+        this.extraSeatPosition
+      );
+
+      this.showMessage(
+        `Added ${this.extraSeatCount} extra seat${this.extraSeatCount > 1 ? 's' : ''} to ${this.extraSeatSection} section (${this.extraSeatPosition} side)!`,
+        'success'
+      );
+      
+      console.log('Reloading layouts...');
+      await this.loadLayouts(false);
+      console.log('Layouts reloaded');
+      
+      // Close modal and reset form
+      this.closeExtraSeatsModal();
+      this.extraSeatCount = 3;
+    } catch (error) {
+      console.error('Error adding extra seats:', error);
+      this.showMessage('Error adding extra seats. Please try again.', 'error');
+    }
+  }
+
   async loadLayouts(showLoading = true) {
     try {
       if (showLoading) {
@@ -853,6 +1011,7 @@ export class AdminDashboardComponent implements OnInit {
     await this.loadLayouts();
     await this.updateAvailableMembers();
     await this.updateAvailableGuests();
+    await this.loadWorkers();
   }
 
   async changeFilter(filter: 'active' | 'completed' | 'canceled') {
@@ -925,20 +1084,39 @@ export class AdminDashboardComponent implements OnInit {
   }
 
   async clearEvent() {
-    if (confirm('Are you sure you want to clear the entire event? This will delete all layouts and guest records.')) {
+    const eventName = this.getSelectedEvent()?.name || 'this event';
+    if (confirm(`Are you sure you want to clear "${eventName}"? This will delete the seating layout and clear all seat assignments, but guest and member records will be kept.`)) {
       try {
-        await this.seatingService.clearAllGuests();
-        await this.seatingService.resetAllSeats();
+        const eventId = this.currentEventId();
         
+        if (eventId) {
+          // Clear seats for this specific event only
+          await this.seatingService.resetEventSeats(eventId);
+          
+          // Delete layouts for this event
+          if (this.leftLayout()?.id) {
+            await this.seatingService.deleteSeatingLayout(this.leftLayout()!.id!);
+          }
+          if (this.rightLayout()?.id) {
+            await this.seatingService.deleteSeatingLayout(this.rightLayout()!.id!);
+          }
+        } else {
+          // No specific event - clear all seats but keep guest/member records
+          await this.seatingService.resetAllSeats();
+        }
+        
+        // Clear local layout state
         this.leftLayout.set(null);
         this.rightLayout.set(null);
-        this.guests.set([]);
         
+        // Reload data
         await this.loadMembers();
+        await this.loadGuests();
         await this.updateAvailableMembers();
         await this.updateAvailableGuests();
+        await this.loadWorkers();
         
-        this.showMessage('Event cleared successfully!', 'success');
+        this.showMessage('Event cleared successfully! Guest and member records preserved.', 'success');
       } catch (error) {
         console.error('Error clearing event:', error);
         this.showMessage('Error clearing event. Please try again.', 'error');
@@ -1118,6 +1296,7 @@ export class AdminDashboardComponent implements OnInit {
       await this.loadMembers();
       await this.updateAvailableMembers();
       await this.updateAvailableGuests();
+      await this.loadWorkers(); // Update worker list and seated attendees
       this.closeAssignmentModal();
     } catch (error) {
       console.error('Error unassigning seat:', error);
@@ -1163,6 +1342,7 @@ export class AdminDashboardComponent implements OnInit {
       this.showMessage(`Seat assigned to ${guest.name}${eventMsg}!`, 'success');
       await this.loadLayouts(false); // Don't show loading skeleton
       await this.updateAvailableGuests();
+      await this.loadWorkers(); // Update worker list and seated attendees
       this.closeGuestSearchModal();
     } catch (error) {
       console.error('Error assigning seat to guest:', error);
@@ -1179,6 +1359,31 @@ export class AdminDashboardComponent implements OnInit {
     if (!this.selectedSeat() || !this.currentLayoutId()) return;
 
     try {
+      // Check if we're converting a worker to seated
+      if (this.selectedWorkerAttendance) {
+        const attendeeType = this.selectedWorkerAttendance.attendeeType as 'member' | 'guest';
+        const personId = attendeeType === 'member' 
+          ? this.selectedWorkerAttendance.memberId 
+          : this.selectedWorkerAttendance.guestId;
+        const person = attendeeType === 'member' 
+          ? this.members().find(m => m.id === personId)!
+          : this.guests().find(g => g.id === personId)!;
+        
+        await this.seatingService.convertWorkerToSeated(
+          this.selectedWorkerAttendance.id!,
+          this.currentLayoutId()!,
+          this.selectedSeat()!.id,
+          person,
+          attendeeType
+        );
+        this.showMessage(`${person.name} converted from worker to seated!`, 'success');
+        this.selectedWorkerAttendance = null; // Clear the worker selection
+        await this.loadLayouts(false);
+        await this.loadWorkers();
+        this.closeAssignmentModal();
+        return;
+      }
+
       // If event is selected, use event-based assignment to record attendance
       if (this.currentEventId()) {
         await this.seatingService.assignSeatToMemberWithEvent(
@@ -1201,6 +1406,7 @@ export class AdminDashboardComponent implements OnInit {
       await this.loadLayouts(false); // Don't show loading skeleton
       await this.loadMembers();
       await this.updateAvailableMembers();
+      await this.loadWorkers(); // Update worker list and seated attendees
       this.closeMemberSearchModal();
     } catch (error) {
       console.error('Error assigning seat to member:', error);
@@ -1298,8 +1504,48 @@ export class AdminDashboardComponent implements OnInit {
     }
   }
 
+  // Worker Event Handlers
+  async onWorkerCheckedIn(event: { person: Member | Guest; type: 'member' | 'guest' }) {
+    const eventId = this.currentEventId();
+    if (!eventId) return;
+
+    try {
+      await this.seatingService.recordWorkerAttendance(
+        eventId,
+        event.person,
+        event.type
+      );
+      this.showMessage(`${event.person.name} checked in as worker!`, 'success');
+      await this.loadWorkers();
+    } catch (error: any) {
+      console.error('Error checking in worker:', error);
+      const errorMessage = error?.message || 'Error checking in worker. Please try again.';
+      this.showMessage(errorMessage, 'error');
+    }
+  }
+
+  async onWorkerRemoved(attendanceId: string) {
+    try {
+      await this.seatingService.removeWorkerAttendance(attendanceId);
+      this.showMessage('Worker removed successfully!', 'success');
+      await this.loadWorkers();
+    } catch (error) {
+      console.error('Error removing worker:', error);
+      this.showMessage('Error removing worker. Please try again.', 'error');
+    }
+  }
+
+  async onWorkerAssignSeat(worker: Attendance) {
+    // Set the worker attendance record for the modal
+    this.selectedWorkerAttendance = worker;
+    
+    // Open the seat assignment modal
+    this.showAssignmentModal.set(true);
+  }
+
   closeAssignmentModal() {
     this.showAssignmentModal.set(false);
+    this.selectedWorkerAttendance = null; // Clear worker selection when closing
   }
 
   closeMemberSearchModal() {
@@ -1312,6 +1558,10 @@ export class AdminDashboardComponent implements OnInit {
 
   closeGuestModal() {
     this.showGuestModal.set(false);
+  }
+
+  closeExtraSeatsModal() {
+    this.showExtraSeatsModal.set(false);
   }
 
   // Event Management Methods
@@ -1377,6 +1627,30 @@ export class AdminDashboardComponent implements OnInit {
     if (nearestService.id && (force || nearestService.id !== this.currentEventId())) {
       this.currentEventId.set(nearestService.id);
       await this.onEventChange();
+    }
+  }
+
+  async loadWorkers() {
+    const eventId = this.currentEventId();
+    if (!eventId) {
+      this.workers.set([]);
+      this.seatedAttendees.set([]);
+      return;
+    }
+
+    try {
+      // Load worker attendance
+      const workerAttendance = await this.seatingService.getWorkerAttendanceByEvent(eventId);
+      this.workers.set(workerAttendance);
+
+      // Load all attendance for this event to get seated attendees
+      const allAttendance = await this.seatingService.getAttendanceByEvent(eventId);
+      const seated = allAttendance.filter(a => a.attendanceMethod === 'seated');
+      this.seatedAttendees.set(seated);
+    } catch (error) {
+      console.error('Error loading workers:', error);
+      this.workers.set([]);
+      this.seatedAttendees.set([]);
     }
   }
 
@@ -1558,6 +1832,7 @@ export class AdminDashboardComponent implements OnInit {
           const memberAttendance = {
             eventId: attendance.eventId,
             attendeeType: 'member' as const,
+            attendanceMethod: attendance.attendanceMethod || 'seated' as const,
             memberId: memberId,
             memberName: guest.name,
             seatId: attendance.seatId,
@@ -1620,6 +1895,7 @@ export class AdminDashboardComponent implements OnInit {
           const guestAttendance = {
             eventId: attendance.eventId,
             attendeeType: 'guest' as const,
+            attendanceMethod: attendance.attendanceMethod || 'seated' as const,
             guestId: guestId,
             guestName: member.name,
             seatId: attendance.seatId,

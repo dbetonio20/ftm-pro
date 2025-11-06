@@ -1,7 +1,12 @@
-import { Component, Input, Output, EventEmitter, OnInit, signal } from '@angular/core';
+import { Component, Input, Output, EventEmitter, signal, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { Guest, Event, Attendance } from '../../models/seat.model';
 import { SeatingService } from '../../services/seating.service';
+
+interface MergedAttendance extends Attendance {
+  isWorker?: boolean;
+  isSeated?: boolean;
+}
 
 @Component({
   selector: 'app-guest-activity',
@@ -54,15 +59,33 @@ import { SeatingService } from '../../services/seating.service';
                           {{ getEventName(record.eventId) }}
                         </div>
                         <div class="text-sm text-gray-600 mt-1">
-                          📍 {{ record.section }} - Seat {{ formatSeatId(record.seatId) }}
+                          @if (record.isSeated) {
+                            📍 {{ record.section }} - Seat {{ formatSeatId(record.seatId) }}
+                          }
+                          @if (record.isWorker) {
+                            @if (record.isSeated) {
+                              <span class="mx-2">•</span>
+                            }
+                            🔧 Worker
+                          }
                         </div>
                         <div class="text-xs text-gray-500 mt-1">
                           {{ getEventDate(record.eventId) }}
                         </div>
                       </div>
-                      <div>
-                        <span [class]="getStatusClass(record.status)" class="px-3 py-1 rounded-full text-xs font-semibold">
-                          {{ record.status }}
+                      <div class="flex gap-2">
+                        @if (record.isWorker) {
+                          <span class="px-3 py-1 rounded-full text-xs font-semibold bg-orange-100 text-orange-800">
+                            worker
+                          </span>
+                        }
+                        @if (record.isSeated) {
+                          <span class="px-3 py-1 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">
+                            seated
+                          </span>
+                        }
+                        <span [class]="getStatusClass(getDisplayStatus(record))" class="px-3 py-1 rounded-full text-xs font-semibold">
+                          {{ getDisplayStatus(record) }}
                         </span>
                       </div>
                     </div>
@@ -107,7 +130,7 @@ export class GuestActivityComponent implements OnInit {
   isOpen = signal(false);
   guestData = signal<Guest | null>(null);
   events = signal<Event[]>([]);
-  attendance = signal<Attendance[]>([]);
+  attendance = signal<MergedAttendance[]>([]);
 
   constructor(private seatingService: SeatingService) {}
 
@@ -123,14 +146,47 @@ export class GuestActivityComponent implements OnInit {
     try {
       const activity = await this.seatingService.getGuestActivity(this.guestData()!.id!);
       this.events.set(activity.events);
-      this.attendance.set(activity.attendance);
+      
+      // Group attendance records by eventId and merge worker/seated info
+      const attendanceMap = new Map<string, MergedAttendance>();
+      activity.attendance.forEach(record => {
+        const existing = attendanceMap.get(record.eventId);
+        if (!existing) {
+          // First record for this event
+          const merged = {
+            ...record,
+            isWorker: record.attendanceMethod === 'worker',
+            isSeated: record.attendanceMethod === 'seated'
+          };
+          attendanceMap.set(record.eventId, merged);
+        } else {
+          // Merge with existing record
+          if (record.attendanceMethod === 'worker') {
+            existing.isWorker = true;
+          } else if (record.attendanceMethod === 'seated') {
+            existing.isSeated = true;
+            // Update seat info if this record has it
+            existing.seatId = record.seatId;
+            existing.section = record.section;
+          }
+          // Keep attended status over registered
+          if (record.status === 'attended') {
+            existing.status = 'attended';
+          }
+        }
+      });
+      
+      this.attendance.set(Array.from(attendanceMap.values()));
     } catch (error) {
       console.error('Error loading guest activity:', error);
     }
   }
 
   getAttendedCount(): number {
-    return this.attendance().filter(a => a.status === 'attended').length;
+    return this.attendance().filter(a => {
+      const displayStatus = this.getDisplayStatus(a);
+      return displayStatus === 'attended';
+    }).length;
   }
 
   getAttendanceRate(): number {
@@ -138,6 +194,15 @@ export class GuestActivityComponent implements OnInit {
     if (total === 0) return 0;
     const attended = this.getAttendedCount();
     return Math.round((attended / total) * 100);
+  }
+
+  getDisplayStatus(record: MergedAttendance): string {
+    // If event is completed and status is registered, show as attended
+    const event = this.events().find(e => e.id === record.eventId);
+    if (event?.status === 'completed' && record.status === 'registered') {
+      return 'attended';
+    }
+    return record.status;
   }
 
   getEventName(eventId: string): string {

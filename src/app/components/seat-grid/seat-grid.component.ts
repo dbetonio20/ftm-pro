@@ -15,8 +15,11 @@ import { Seat } from '../../models/seat.model';
             (click)="onSeatClick(seat)"
             [disabled]="!isAdmin && seat.status === 'occupied'"
             [class]="getSeatClass(seat)"
-            class="seat-button w-12 h-12 rounded-lg border-2 transition-all duration-200 font-semibold text-xs flex flex-col items-center justify-center p-1"
+            class="seat-button w-12 h-12 rounded-lg border-2 transition-all duration-200 font-semibold text-xs flex flex-col items-center justify-center p-1 relative"
             [title]="getSeatTitle(seat)">
+            @if (seat.isExtra) {
+              <span class="absolute -top-1 -right-1 bg-yellow-400 text-yellow-900 text-[6px] px-1 rounded-full font-bold">+</span>
+            }
             <span class="text-[10px]">{{ seat.row }}-{{ seat.column }}</span>
             @if (seat.status === 'occupied' && (seat.memberName || seat.guestName)) {
               <span class="text-[8px] truncate w-full text-center mt-0.5">
@@ -64,12 +67,20 @@ export class SeatGridComponent {
     
     if (seat.status === 'available') {
       baseClasses.push('bg-green-500 text-white border-green-600 hover:bg-green-600');
+      // Lighter border for extra seats
+      if (seat.isExtra) {
+        baseClasses.push('border-dashed');
+      }
     } else if (seat.status === 'occupied') {
       // Blue for members, Red for guests
       if (seat.assignmentType === 'member') {
         baseClasses.push('bg-blue-500 text-white border-blue-600');
       } else {
         baseClasses.push('bg-red-500 text-white border-red-600');
+      }
+      // Lighter border for extra seats
+      if (seat.isExtra) {
+        baseClasses.push('border-dashed');
       }
       // Add hover effect for admin
       if (this.isAdmin) {
@@ -83,7 +94,14 @@ export class SeatGridComponent {
   }
 
   getSeatTitle(seat: Seat): string {
-    let title = `Row ${seat.row}, Col ${seat.column} - ${seat.status}`;
+    let title = `Row ${seat.row}, Col ${seat.column}`;
+    
+    if (seat.isExtra) {
+      title += ' (Extra Seat)';
+    }
+    
+    title += ` - ${seat.status}`;
+    
     if (seat.status === 'occupied') {
       if (seat.memberName) {
         title += ` (Member: ${seat.memberName})`;

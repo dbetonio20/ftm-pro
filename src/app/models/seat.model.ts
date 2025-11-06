@@ -9,6 +9,7 @@ export interface Seat {
   memberId?: string;
   memberName?: string;
   assignedAt?: any;
+  isExtra?: boolean; // Flag for extra seats added to layout
 }
 
 export interface SeatingLayout {
@@ -70,13 +71,14 @@ export interface Event {
 export interface Attendance {
   id?: string;
   eventId: string;
-  attendeeType: 'member' | 'guest'; // New field to distinguish
+  attendeeType: 'member' | 'guest';
+  attendanceMethod: 'seated' | 'worker'; // How they attended: seated or working
   memberId?: string; // Optional - for members
   memberName?: string; // Optional - for members
   guestId?: string; // Optional - for guests
   guestName?: string; // Optional - for guests
-  seatId: string;
-  section: string;
+  seatId: string; // Empty string for workers
+  section: string; // Empty string for workers
   checkInTime?: any;
   status: 'registered' | 'attended' | 'absent';
 }
