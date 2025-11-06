@@ -63,7 +63,7 @@ import { WorkerCheckinComponent } from '../worker-checkin/worker-checkin.compone
 
         @if (activeTab() === 'seating') {
         <!-- Event Banner -->
-        @if (getSelectedEvent(); as selectedEvent) {
+        @if (selectedEvent(); as selectedEvent) {
           <div class="bg-gradient-to-r from-purple-600 to-blue-600 rounded-lg shadow-lg mb-6 overflow-hidden">
             @if (selectedEvent.imageUrl) {
               <!-- Image Banner -->
@@ -407,7 +407,7 @@ import { WorkerCheckinComponent } from '../worker-checkin/worker-checkin.compone
                     </tr>
                   </thead>
                   <tbody class="bg-white divide-y divide-gray-200">
-                    @for (member of members(); track member.id) {
+                    @for (member of membersWithFormatting(); track member.id) {
                       <tr>
                         <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{{ member.name }}</td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ member.contactNumber }}</td>
@@ -418,7 +418,7 @@ import { WorkerCheckinComponent } from '../worker-checkin/worker-checkin.compone
                           </span>
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                          {{ member.currentSeatId ? formatSeatId(member.currentSeatId) : 'None' }}
+                          {{ member.formattedSeat }}
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap text-sm">
                           <button (click)="editMember(member)" class="text-blue-600 hover:text-blue-800 mr-3">Edit</button>
@@ -432,8 +432,8 @@ import { WorkerCheckinComponent } from '../worker-checkin/worker-checkin.compone
                 </table>
               </div>
               <div class="mt-4 text-sm text-gray-600">
-                Total Members: <span class="font-bold">{{ members().length }}</span> 
-                (Active: <span class="font-bold">{{ getActiveMembers() }}</span>)
+                Total Members: <span class="font-bold">{{ totalMembers() }}</span> 
+                (Active: <span class="font-bold">{{ activeMembersCount() }}</span>)
               </div>
             } @else {
               <div class="text-center py-12 text-gray-500">
@@ -468,13 +468,13 @@ import { WorkerCheckinComponent } from '../worker-checkin/worker-checkin.compone
                   </tr>
                 </thead>
                 <tbody class="bg-white divide-y divide-gray-200">
-                  @for (guest of guests(); track guest.id) {
+                  @for (guest of guestsWithFormatting(); track guest.id) {
                     <tr>
                       <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{{ guest.name }}</td>
                       <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ guest.contactNumber }}</td>
                       <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ guest.email || 'N/A' }}</td>
                       <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                        {{ guest.seatId ? (guest.section + ' - ' + formatSeatId(guest.seatId)) : 'None' }}
+                        {{ guest.formattedSeat }}
                       </td>
                       <td class="px-6 py-4 whitespace-nowrap text-sm">
                         <button (click)="editGuest(guest)" class="text-blue-600 hover:text-blue-800 mr-3">Edit</button>
@@ -488,7 +488,7 @@ import { WorkerCheckinComponent } from '../worker-checkin/worker-checkin.compone
               </table>
             </div>
             <div class="mt-4 text-sm text-gray-600">
-              Total Guests: <span class="font-bold">{{ guests().length }}</span>
+              Total Guests: <span class="font-bold">{{ totalGuests() }}</span>
             </div>
           } @else {
             <div class="text-center py-12 text-gray-500">
@@ -530,7 +530,7 @@ import { WorkerCheckinComponent } from '../worker-checkin/worker-checkin.compone
 
               @if (events().length > 0) {
                 <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                  @for (event of events(); track event.id) {
+                  @for (event of eventsWithFormatting(); track event.id) {
                     @if (!event.isSundayService) {
                       <div class="border border-gray-200 rounded-lg overflow-hidden hover:shadow-lg transition-shadow">
                         <!-- Event Image -->
@@ -556,7 +556,7 @@ import { WorkerCheckinComponent } from '../worker-checkin/worker-checkin.compone
                           <div class="space-y-2 text-sm text-gray-600 mb-4">
                             <div class="flex items-center">
                               <span class="mr-2">📅</span>
-                              <span>{{ formatEventDate(event.date) }}</span>
+                              <span>{{ event.formattedDate }}</span>
                             </div>
                             <div class="flex items-center">
                               <span class="mr-2">🕒</span>
@@ -597,7 +597,7 @@ import { WorkerCheckinComponent } from '../worker-checkin/worker-checkin.compone
                   }
                 </div>
                 <div class="mt-6 text-sm text-gray-600">
-                  Total Events: <span class="font-bold">{{ events().length }}</span>
+                  Total Events: <span class="font-bold">{{ totalEvents() }}</span>
                 </div>
               } @else {
                 <div class="text-center py-12 text-gray-500">
@@ -668,7 +668,7 @@ import { WorkerCheckinComponent } from '../worker-checkin/worker-checkin.compone
 
       <app-event-form
         [show]="showEventModal()"
-        [event]="selectedEvent()"
+        [event]="selectedEventForEdit()"
         (eventSaved)="onEventSaved($event)"
         (cancelled)="closeEventModal()"
       />
@@ -800,7 +800,12 @@ export class AdminDashboardComponent implements OnInit {
   events = signal<Event[]>([]);
   eventStatusFilter = signal<'active' | 'completed' | 'canceled'>('active'); // Filter for events
   message = signal<{ text: string; type: 'success' | 'error' } | null>(null);
+  
+  // Loading states for better UX
   isLoadingSeats = signal(false); // Loading state for seat map
+  isLoadingMembers = signal(false);
+  isLoadingGuests = signal(false);
+  isLoadingEvents = signal(false);
   
   // Computed filtered events based on status filter
   filteredEvents = computed(() => {
@@ -820,6 +825,51 @@ export class AdminDashboardComponent implements OnInit {
     return this.leftLayout() !== null || this.rightLayout() !== null;
   });
 
+  // Computed for selected event (replaces getSelectedEvent() method)
+  selectedEvent = computed(() => {
+    const eventId = this.currentEventId();
+    if (!eventId) return null;
+    return this.events().find(e => e.id === eventId) || null;
+  });
+
+  // Computed for active members count
+  activeMembersCount = computed(() => 
+    this.members().filter(m => m.status === 'active').length
+  );
+
+  // Computed for total counts
+  totalMembers = computed(() => this.members().length);
+  totalGuests = computed(() => this.guests().length);
+  totalEvents = computed(() => this.events().length);
+
+  // Computed for event status check
+  isEventCompleted = computed(() => {
+    const event = this.selectedEvent();
+    return event?.status === 'completed' || event?.status === 'cancelled';
+  });
+
+  // Pre-computed display values for performance
+  membersWithFormatting = computed(() => {
+    return this.members().map(m => ({
+      ...m,
+      formattedSeat: m.currentSeatId ? this.formatSeatId(m.currentSeatId) : 'None'
+    }));
+  });
+
+  guestsWithFormatting = computed(() => {
+    return this.guests().map(g => ({
+      ...g,
+      formattedSeat: g.seatId ? `${g.section} - ${this.formatSeatId(g.seatId)}` : 'None'
+    }));
+  });
+
+  eventsWithFormatting = computed(() => {
+    return this.events().map(e => ({
+      ...e,
+      formattedDate: this.formatEventDate(e.date)
+    }));
+  });
+
   // Modal states
   showMemberModal = signal(false);
   showAssignmentModal = signal(false);
@@ -837,7 +887,7 @@ export class AdminDashboardComponent implements OnInit {
   selectedSeat = signal<{ id: string; row: number; column: number } | null>(null);
   selectedSeatData = signal<Seat | null>(null);
   selectedWorkerAttendance: Attendance | null = null; // Worker being assigned a seat
-  selectedEvent = signal<Event | null>(null);
+  selectedEventForEdit = signal<Event | null>(null); // For event form modal
   currentLayoutId = signal<string | null>(null);
   currentEventId = signal<string | null>(null); // For active event context
   showingSundayServices = signal(false);
@@ -849,15 +899,27 @@ export class AdminDashboardComponent implements OnInit {
   ) {}
 
   async ngOnInit() {
-    this.loadLayouts();
-    this.loadGuests();
-    this.loadMembers();
+    this.isLoadingSeats.set(true);
     
-    // Auto-create Sunday Services for current week FIRST
-    await this.ensureSundayService();
-    
-    // THEN load events (which will auto-select the newly created service)
-    this.loadEvents();
+    try {
+      // Load data in parallel for faster initial load
+      await Promise.all([
+        this.loadLayouts(),
+        this.loadGuests(),
+        this.loadMembers()
+      ]);
+      
+      // Auto-create Sunday Services for current week
+      await this.ensureSundayService();
+      
+      // Load events (which will auto-select the newly created service)
+      await this.loadEvents();
+    } catch (error) {
+      console.error('Error loading dashboard data:', error);
+      this.toastService.error('Error loading dashboard. Please refresh the page.');
+    } finally {
+      this.isLoadingSeats.set(false);
+    }
   }
 
   async ensureSundayService() {
@@ -1008,10 +1070,21 @@ export class AdminDashboardComponent implements OnInit {
 
   async onEventChange() {
     this.isLoadingSeats.set(true);
-    await this.loadLayouts();
-    await this.updateAvailableMembers();
-    await this.updateAvailableGuests();
-    await this.loadWorkers();
+    
+    try {
+      // Run all data loading in parallel for better performance
+      await Promise.all([
+        this.loadLayouts(),
+        this.updateAvailableMembers(),
+        this.updateAvailableGuests(),
+        this.loadWorkers()
+      ]);
+    } catch (error) {
+      console.error('Error changing event:', error);
+      this.toastService.error('Error loading event data. Please try again.');
+    } finally {
+      this.isLoadingSeats.set(false);
+    }
   }
 
   async changeFilter(filter: 'active' | 'completed' | 'canceled') {
@@ -1040,20 +1113,17 @@ export class AdminDashboardComponent implements OnInit {
     }
   }
 
-  // Get the current selected event details
-  getSelectedEvent(): Event | null {
-    const eventId = this.currentEventId();
-    if (!eventId) return null;
-    return this.events().find(e => e.id === eventId) || null;
-  }
-
   async loadGuests() {
     try {
+      this.isLoadingGuests.set(true);
       const allGuests = await this.seatingService.getGuests();
       this.guests.set(allGuests);
       await this.updateAvailableGuests();
     } catch (error) {
       console.error('Error loading guests:', error);
+      this.toastService.error('Error loading guests. Please refresh.');
+    } finally {
+      this.isLoadingGuests.set(false);
     }
   }
 
@@ -1084,7 +1154,7 @@ export class AdminDashboardComponent implements OnInit {
   }
 
   async clearEvent() {
-    const eventName = this.getSelectedEvent()?.name || 'this event';
+    const eventName = this.selectedEvent()?.name || 'this event';
     if (confirm(`Are you sure you want to clear "${eventName}"? This will delete the seating layout and clear all seat assignments, but guest and member records will be kept.`)) {
       try {
         const eventId = this.currentEventId();
@@ -1132,11 +1202,15 @@ export class AdminDashboardComponent implements OnInit {
   // Member Management Methods
   async loadMembers() {
     try {
+      this.isLoadingMembers.set(true);
       const allMembers = await this.seatingService.getMembers();
       this.members.set(allMembers);
       await this.updateAvailableMembers();
     } catch (error) {
       console.error('Error loading members:', error);
+      this.toastService.error('Error loading members. Please refresh.');
+    } finally {
+      this.isLoadingMembers.set(false);
     }
   }
 
@@ -1232,10 +1306,6 @@ export class AdminDashboardComponent implements OnInit {
   closeMemberModal() {
     this.showMemberModal.set(false);
     this.selectedMember.set(null);
-  }
-
-  getActiveMembers(): number {
-    return this.members().filter(m => m.status === 'active').length;
   }
 
   formatSeatId(seatId: string): string {
@@ -1567,6 +1637,7 @@ export class AdminDashboardComponent implements OnInit {
   // Event Management Methods
   async loadEvents() {
     try {
+      this.isLoadingEvents.set(true);
       const allEvents = await this.seatingService.getEvents();
       this.events.set(allEvents);
       
@@ -1588,6 +1659,9 @@ export class AdminDashboardComponent implements OnInit {
       }
     } catch (error) {
       console.error('Error loading events:', error);
+      this.toastService.error('Error loading events. Please refresh.');
+    } finally {
+      this.isLoadingEvents.set(false);
     }
   }
 
@@ -1655,12 +1729,12 @@ export class AdminDashboardComponent implements OnInit {
   }
 
   openEventForm() {
-    this.selectedEvent.set(null);
+    this.selectedEventForEdit.set(null);
     this.showEventModal.set(true);
   }
 
   editEvent(event: Event) {
-    this.selectedEvent.set(event);
+    this.selectedEventForEdit.set(event);
     this.showEventModal.set(true);
   }
 
@@ -1707,9 +1781,9 @@ export class AdminDashboardComponent implements OnInit {
 
   async onEventSaved(event: Event) {
     try {
-      if (this.selectedEvent() && this.selectedEvent()!.id) {
+      if (this.selectedEventForEdit() && this.selectedEventForEdit()!.id) {
         // Update existing event
-        await this.seatingService.updateEvent(this.selectedEvent()!.id!, event);
+        await this.seatingService.updateEvent(this.selectedEventForEdit()!.id!, event);
         this.showMessage('Event updated successfully!', 'success');
       } else {
         // Create new event
@@ -1942,11 +2016,5 @@ export class AdminDashboardComponent implements OnInit {
       case 'cancelled': return 'bg-red-100 text-red-800';
       default: return 'bg-gray-100 text-gray-800';
     }
-  }
-
-  isEventCompleted(): boolean {
-    if (!this.currentEventId()) return false;
-    const event = this.events().find(e => e.id === this.currentEventId());
-    return event?.status === 'completed' || event?.status === 'cancelled';
   }
 }

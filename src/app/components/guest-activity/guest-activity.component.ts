@@ -1,4 +1,4 @@
-import { Component, Input, Output, EventEmitter, signal, OnInit } from '@angular/core';
+import { Component, Input, Output, EventEmitter, signal, computed, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { Guest, Event, Attendance } from '../../models/seat.model';
 import { SeatingService } from '../../services/seating.service';
@@ -6,6 +6,10 @@ import { SeatingService } from '../../services/seating.service';
 interface MergedAttendance extends Attendance {
   isWorker?: boolean;
   isSeated?: boolean;
+  eventName?: string;
+  eventDate?: any;
+  eventStatus?: 'upcoming' | 'ongoing' | 'completed' | 'cancelled';
+  computedStatus?: 'attended' | 'registered' | 'absent';
 }
 
 @Component({
@@ -34,13 +38,13 @@ interface MergedAttendance extends Attendance {
             <div class="bg-green-50 rounded-lg p-4">
               <div class="text-green-600 text-sm font-semibold">Attended</div>
               <div class="text-3xl font-bold text-green-900">
-                {{ getAttendedCount() }}
+                {{ attendedCount() }}
               </div>
             </div>
             <div class="bg-purple-50 rounded-lg p-4">
               <div class="text-purple-600 text-sm font-semibold">Attendance Rate</div>
               <div class="text-3xl font-bold text-purple-900">
-                {{ getAttendanceRate() }}%
+                {{ attendanceRate() }}%
               </div>
             </div>
           </div>
@@ -56,7 +60,7 @@ interface MergedAttendance extends Attendance {
                     <div class="flex justify-between items-start">
                       <div class="flex-1">
                         <div class="font-semibold text-gray-900">
-                          {{ getEventName(record.eventId) }}
+                          {{ record.eventName }}
                         </div>
                         <div class="text-sm text-gray-600 mt-1">
                           @if (record.isSeated) {
@@ -70,7 +74,7 @@ interface MergedAttendance extends Attendance {
                           }
                         </div>
                         <div class="text-xs text-gray-500 mt-1">
-                          {{ getEventDate(record.eventId) }}
+                          {{ formatDate(record.eventDate) }}
                         </div>
                       </div>
                       <div class="flex gap-2">
@@ -84,8 +88,8 @@ interface MergedAttendance extends Attendance {
                             seated
                           </span>
                         }
-                        <span [class]="getStatusClass(getDisplayStatus(record))" class="px-3 py-1 rounded-full text-xs font-semibold">
-                          {{ getDisplayStatus(record) }}
+                        <span [class]="getStatusClass(record.computedStatus || 'registered')" class="px-3 py-1 rounded-full text-xs font-semibold">
+                          {{ record.computedStatus }}
                         </span>
                       </div>
                     </div>
@@ -132,6 +136,27 @@ export class GuestActivityComponent implements OnInit {
   events = signal<Event[]>([]);
   attendance = signal<MergedAttendance[]>([]);
 
+  // Computed signals for efficient lookups and statistics
+  eventsMap = computed(() => {
+    const map = new Map<string, Event>();
+    this.events().forEach(event => {
+      if (event.id) {
+        map.set(event.id, event);
+      }
+    });
+    return map;
+  });
+
+  attendedCount = computed(() => {
+    return this.attendance().filter(a => a.computedStatus === 'attended').length;
+  });
+
+  attendanceRate = computed(() => {
+    const total = this.attendance().length;
+    if (total === 0) return 0;
+    return Math.round((this.attendedCount() / total) * 100);
+  });
+
   constructor(private seatingService: SeatingService) {}
 
   async ngOnInit() {
@@ -145,19 +170,37 @@ export class GuestActivityComponent implements OnInit {
 
     try {
       const activity = await this.seatingService.getGuestActivity(this.guestData()!.id!);
+      
+      // Set events first for map to build
       this.events.set(activity.events);
+      
+      // Create event lookup map for faster access
+      const eventMap = new Map<string, Event>();
+      activity.events.forEach(e => {
+        if (e.id) eventMap.set(e.id, e);
+      });
       
       // Group attendance records by eventId and merge worker/seated info
       const attendanceMap = new Map<string, MergedAttendance>();
+      
       activity.attendance.forEach(record => {
+        const event = eventMap.get(record.eventId);
         const existing = attendanceMap.get(record.eventId);
+        
         if (!existing) {
           // First record for this event
-          const merged = {
+          const merged: MergedAttendance = {
             ...record,
             isWorker: record.attendanceMethod === 'worker',
-            isSeated: record.attendanceMethod === 'seated'
+            isSeated: record.attendanceMethod === 'seated',
+            eventName: event?.name || 'Unknown Event',
+            eventDate: event?.date,
+            eventStatus: event?.status
           };
+          
+          // Compute accurate status
+          merged.computedStatus = this.computeAccurateStatus(merged, event);
+          
           attendanceMap.set(record.eventId, merged);
         } else {
           // Merge with existing record
@@ -169,59 +212,78 @@ export class GuestActivityComponent implements OnInit {
             existing.seatId = record.seatId;
             existing.section = record.section;
           }
-          // Keep attended status over registered
-          if (record.status === 'attended') {
+          
+          // Update status - priority: attended > registered
+          if (record.status === 'attended' || existing.status === 'attended') {
             existing.status = 'attended';
           }
+          
+          // Recompute accurate status after merge
+          existing.computedStatus = this.computeAccurateStatus(existing, event);
         }
       });
       
-      this.attendance.set(Array.from(attendanceMap.values()));
+      // Convert to array and sort by date (most recent first)
+      const mergedAttendance = Array.from(attendanceMap.values()).sort((a, b) => {
+        const dateA = this.getDateObject(a.eventDate);
+        const dateB = this.getDateObject(b.eventDate);
+        return dateB.getTime() - dateA.getTime();
+      });
+      
+      this.attendance.set(mergedAttendance);
     } catch (error) {
       console.error('Error loading guest activity:', error);
     }
   }
 
-  getAttendedCount(): number {
-    return this.attendance().filter(a => {
-      const displayStatus = this.getDisplayStatus(a);
-      return displayStatus === 'attended';
-    }).length;
-  }
-
-  getAttendanceRate(): number {
-    const total = this.attendance().length;
-    if (total === 0) return 0;
-    const attended = this.getAttendedCount();
-    return Math.round((attended / total) * 100);
-  }
-
-  getDisplayStatus(record: MergedAttendance): string {
-    // If event is completed and status is registered, show as attended
-    const event = this.events().find(e => e.id === record.eventId);
+  private computeAccurateStatus(record: MergedAttendance, event: Event | undefined): 'attended' | 'registered' | 'absent' {
+    // Rule 1: Workers are ALWAYS marked as attended (they were actively working)
+    if (record.isWorker) {
+      return 'attended';
+    }
+    
+    // Rule 2: If event is completed and status is registered, mark as attended
     if (event?.status === 'completed' && record.status === 'registered') {
       return 'attended';
     }
-    return record.status;
+    
+    // Rule 3: Use the original status
+    return record.status as 'attended' | 'registered' | 'absent';
   }
 
-  getEventName(eventId: string): string {
-    const event = this.events().find(e => e.id === eventId);
-    return event?.name || 'Unknown Event';
-  }
-
-  getEventDate(eventId: string): string {
-    const event = this.events().find(e => e.id === eventId);
-    if (!event) return '';
-    return new Date(event.date).toLocaleDateString('en-US', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric'
-    });
+  private getDateObject(date: any): Date {
+    if (!date) return new Date(0);
+    
+    if (date.toDate && typeof date.toDate === 'function') {
+      return date.toDate();
+    } else if (date instanceof Date) {
+      return date;
+    } else {
+      return new Date(date);
+    }
   }
 
   formatSeatId(seatId: string): string {
     return seatId.replace('seat-', '').replace('-', ', ');
+  }
+
+  formatDate(date: any): string {
+    if (!date) return 'N/A';
+    
+    let dateObj: Date;
+    if (date.toDate && typeof date.toDate === 'function') {
+      dateObj = date.toDate();
+    } else if (date instanceof Date) {
+      dateObj = date;
+    } else {
+      dateObj = new Date(date);
+    }
+    
+    return dateObj.toLocaleDateString('en-US', { 
+      year: 'numeric', 
+      month: 'long', 
+      day: 'numeric' 
+    });
   }
 
   getStatusClass(status: string): string {
