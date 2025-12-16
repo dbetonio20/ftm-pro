@@ -32,8 +32,8 @@ import { Member, Guest, Attendance } from '../../models/seat.model';
             <div class="flex-1">
               <input
                 type="text"
-                [(ngModel)]="searchTerm"
-                (input)="onSearchChange()"
+                [ngModel]="searchTerm()"
+                (ngModelChange)="searchTerm.set($event)"
                 placeholder="Search member or guest by name..."
                 class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               />
@@ -41,7 +41,7 @@ import { Member, Guest, Attendance } from '../../models/seat.model';
           </div>
 
           <!-- Search Results Dropdown -->
-          @if (searchTerm && searchResults().length > 0) {
+          @if (searchTerm() && searchResults().length > 0) {
             <div class="border border-gray-300 rounded-lg max-h-60 overflow-y-auto bg-white shadow-lg">
               @for (result of searchResults(); track result.id) {
                 <button
@@ -64,7 +64,7 @@ import { Member, Guest, Attendance } from '../../models/seat.model';
             </div>
           }
 
-          @if (searchTerm && searchResults().length === 0) {
+          @if (searchTerm() && searchResults().length === 0) {
             <div class="text-center py-4 text-gray-500">
               <p>No members or guests found.</p>
             </div>
@@ -133,12 +133,12 @@ export class WorkerCheckinComponent {
   @Output() workerAssignSeat = new EventEmitter<Attendance>();
 
   isExpanded = signal(true);
-  searchTerm = '';
+  searchTerm = signal('');
 
   searchResults = computed(() => {
-    if (!this.searchTerm.trim()) return [];
+    if (!this.searchTerm().trim()) return [];
 
-    const term = this.searchTerm.toLowerCase();
+    const term = this.searchTerm().toLowerCase();
     const results: Array<{ id: string; name: string; contactNumber: string; type: 'member' | 'guest'; data: Member | Guest }> = [];
 
     // Get IDs of already checked-in workers (to avoid duplicate worker records)
@@ -152,9 +152,11 @@ export class WorkerCheckinComponent {
 
     // Search members
     this.members.forEach(member => {
-      if (!workerIds.has(member.id || '') &&
-          (member.name.toLowerCase().includes(term) ||
-           member.contactNumber.includes(term))) {
+      const nameMatch = member.name.toLowerCase().includes(term);
+      const contactMatch = member.contactNumber.toLowerCase().includes(term);
+      const emailMatch = member.email?.toLowerCase().includes(term) || false;
+      
+      if (!workerIds.has(member.id || '') && (nameMatch || contactMatch || emailMatch)) {
         results.push({
           id: member.id || '',
           name: member.name,
@@ -167,9 +169,11 @@ export class WorkerCheckinComponent {
 
     // Search guests
     this.guests.forEach(guest => {
-      if (!workerIds.has(guest.id || '') &&
-          (guest.name.toLowerCase().includes(term) ||
-           guest.contactNumber.includes(term))) {
+      const nameMatch = guest.name.toLowerCase().includes(term);
+      const contactMatch = guest.contactNumber.toLowerCase().includes(term);
+      const emailMatch = guest.email?.toLowerCase().includes(term) || false;
+      
+      if (!workerIds.has(guest.id || '') && (nameMatch || contactMatch || emailMatch)) {
         results.push({
           id: guest.id || '',
           name: guest.name,
@@ -193,7 +197,7 @@ export class WorkerCheckinComponent {
 
   checkInWorker(result: { type: 'member' | 'guest'; data: Member | Guest }) {
     this.workerCheckedIn.emit({ person: result.data, type: result.type });
-    this.searchTerm = '';
+    this.searchTerm.set('');
   }
 
   removeWorker(worker: Attendance) {

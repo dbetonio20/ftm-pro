@@ -53,18 +53,12 @@ import { Guest } from '../../models/seat.model';
                   (click)="selectGuest(guest)"
                   class="p-4 border-2 border-gray-200 rounded-lg hover:border-blue-500 hover:bg-blue-50 cursor-pointer transition-all"
                 >
-                  <div class="flex justify-between items-start">
-                    <div>
-                      <h4 class="font-semibold text-gray-800">{{ guest.name }}</h4>
-                      <p class="text-sm text-gray-600">📞 {{ guest.contactNumber }}</p>
-                      @if (guest.email) {
-                        <p class="text-sm text-gray-600">✉️ {{ guest.email }}</p>
-                      }
-                    </div>
-                    <div class="text-right">
-                      <p class="text-xs text-gray-500">Previous Assignment:</p>
-                      <p class="text-sm font-medium text-gray-700">{{ guest.section }} - {{ guest.seatId }}</p>
-                    </div>
+                  <div>
+                    <h4 class="font-semibold text-gray-800">{{ guest.name }}</h4>
+                    <p class="text-sm text-gray-600">📞 {{ guest.contactNumber }}</p>
+                    @if (guest.email) {
+                      <p class="text-sm text-gray-600">✉️ {{ guest.email }}</p>
+                    }
                   </div>
                 </div>
               }

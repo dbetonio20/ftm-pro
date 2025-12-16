@@ -67,9 +67,6 @@ import { Member } from '../../models/seat.model';
                   </div>
                   <p class="text-sm text-gray-600">📞 {{ member.contactNumber }}</p>
                   <p *ngIf="member.email" class="text-sm text-gray-600">✉️ {{ member.email }}</p>
-                  <p *ngIf="member.currentSeatId" class="text-sm text-blue-600 font-medium mt-1">
-                    Current Seat: {{ formatSeatId(member.currentSeatId) }}
-                  </p>
                 </div>
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
