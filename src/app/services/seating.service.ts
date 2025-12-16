@@ -1362,4 +1362,75 @@ export class SeatingService {
       }
     }
   }
+
+  /**
+   * Convert a guest to a member
+   * Transfers contact information and preserves attendance history
+   */
+  async convertGuestToMember(guestId: string): Promise<string> {
+    // Get the guest record
+    const guest = await this.getGuestById(guestId);
+    if (!guest) {
+      throw new Error('Guest not found');
+    }
+
+    // Create member from guest data
+    const member: Member = {
+      name: guest.name,
+      contactNumber: guest.contactNumber,
+      email: guest.email,
+      status: 'active',
+      currentSeatId: guest.seatId || undefined,
+      section: guest.section || undefined
+    };
+
+    const memberId = await this.addMember(member);
+
+    // Update attendance records to reference member instead of guest
+    const attendanceCollection = collection(this.firestore, 'attendance');
+    const q = query(attendanceCollection, where('guestId', '==', guestId));
+    const snapshot = await getDocs(q);
+
+    const updatePromises = snapshot.docs.map(doc => {
+      return updateDoc(doc.ref, {
+        attendeeType: 'member',
+        memberId: memberId,
+        memberName: member.name,
+        guestId: null,
+        guestName: null
+      });
+    });
+
+    await Promise.all(updatePromises);
+
+    // Update any seat assignments
+    const layouts = await this.getSeatingLayouts();
+    for (const layout of layouts) {
+      if (layout.id) {
+        const hasGuestSeat = layout.seats.some(s => s.guestId === guestId);
+        if (hasGuestSeat) {
+          const updatedSeats = layout.seats.map(seat => {
+            if (seat.guestId === guestId) {
+              return {
+                ...seat,
+                assignmentType: 'member' as const,
+                memberId: memberId,
+                memberName: member.name,
+                guestId: undefined,
+                guestName: undefined
+              };
+            }
+            return seat;
+          });
+          await this.updateSeatingLayout(layout.id, { seats: updatedSeats });
+        }
+      }
+    }
+
+    // Delete the guest record (but we've preserved their data as a member)
+    const guestDoc = doc(this.firestore, 'guests', guestId);
+    await deleteDoc(guestDoc);
+
+    return memberId;
+  }
 }

@@ -1,5 +1,5 @@
-import { Component, OnInit, signal, computed } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, OnInit, signal, computed, PLATFORM_ID, inject } from '@angular/core';
+import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { SeatingService } from '../../services/seating.service';
 import { ToastService } from '../../services/toast.service';
@@ -41,7 +41,7 @@ import { WorkerCheckinComponent } from '../worker-checkin/worker-checkin.compone
   template: `
     <div class="min-h-screen bg-gray-100 p-6">
       <div class="max-w-7xl mx-auto">
-        <h1 class="text-4xl font-bold mb-8 text-gray-800">🧮 Admin Dashboard</h1>
+        <h1 class="text-4xl font-bold mb-8 text-gray-800">✞ FTM Dashboard</h1>
 
         <!-- Tabs -->
         <div class="bg-white rounded-lg shadow-lg mb-6">
@@ -580,7 +580,7 @@ import { WorkerCheckinComponent } from '../worker-checkin/worker-checkin.compone
                           <!-- Actions -->
                           <div class="space-y-2 pt-4 border-t border-gray-200">
                             <button (click)="viewEventSeating(event)" class="w-full bg-green-50 text-green-600 py-2 px-4 rounded hover:bg-green-100 transition-colors text-sm font-medium">
-                              🪑 View Seating
+                              🪑 View Event
                             </button>
                             <div class="flex gap-2">
                               <button (click)="editEvent(event)" class="flex-1 bg-blue-50 text-blue-600 py-2 px-4 rounded hover:bg-blue-100 transition-colors text-sm font-medium">
@@ -761,7 +761,7 @@ import { WorkerCheckinComponent } from '../worker-checkin/worker-checkin.compone
 
       @if (showSundayServiceConfig()) {
         <app-sunday-service-config
-          (close)="showSundayServiceConfig.set(false)"
+          (close)="onSundayServiceConfigClosed()"
           (saved)="onSundayServiceConfigSaved($event)"
         />
       }
@@ -893,12 +893,19 @@ export class AdminDashboardComponent implements OnInit {
   showingSundayServices = signal(false);
   showSundayServiceConfig = signal(false);
 
+  private platformId = inject(PLATFORM_ID);
+
   constructor(
     private seatingService: SeatingService,
     private toastService: ToastService
   ) {}
 
   async ngOnInit() {
+    // Skip initialization during SSR
+    if (!isPlatformBrowser(this.platformId)) {
+      return;
+    }
+
     this.isLoadingSeats.set(true);
     
     try {
@@ -1738,7 +1745,7 @@ export class AdminDashboardComponent implements OnInit {
     this.showEventModal.set(true);
   }
 
-  viewEventSeating(event: Event) {
+  async viewEventSeating(event: Event) {
     // Update filter based on event status
     if (event.status === 'upcoming' || event.status === 'ongoing') {
       this.eventStatusFilter.set('active');
@@ -1751,7 +1758,16 @@ export class AdminDashboardComponent implements OnInit {
     // Switch to seating tab and set the event
     this.currentEventId.set(event.id || null);
     this.activeTab.set('seating');
-    this.loadLayouts();
+    await this.onEventChange(); // Load layouts, workers, and available members/guests
+  }
+
+  async onSundayServiceConfigClosed() {
+    this.showSundayServiceConfig.set(false);
+    
+    // Reload workers when config modal closes to ensure sync
+    if (this.activeTab() === 'seating' && this.currentEventId()) {
+      await this.loadWorkers();
+    }
   }
 
   async onSundayServiceConfigSaved(config: any) {
@@ -1761,6 +1777,7 @@ export class AdminDashboardComponent implements OnInit {
     // Auto-select the newly created Sunday Service if on seating tab
     if (this.activeTab() === 'seating') {
       await this.autoSelectSundayService(true); // Force update to select newest service
+      // Workers will be reloaded by autoSelectSundayService -> onEventChange
     }
   }
 
@@ -2006,6 +2023,16 @@ export class AdminDashboardComponent implements OnInit {
   // Handle banner image errors by falling back to text banner
   onBannerImageError(event: any) {
     event.target.style.display = 'none';
+    // Clear the imageUrl from the selected event so it falls back to text banner
+    const currentEvent = this.selectedEvent();
+    if (currentEvent) {
+      const eventIndex = this.events().findIndex(e => e.id === currentEvent.id);
+      if (eventIndex !== -1) {
+        const updatedEvents = [...this.events()];
+        updatedEvents[eventIndex] = { ...currentEvent, imageUrl: undefined };
+        this.events.set(updatedEvents);
+      }
+    }
   }
 
   getEventStatusClass(status: string): string {

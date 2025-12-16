@@ -8,12 +8,19 @@ service cloud.firestore {
       return request.auth != null;
     }
     
+    // Helper function - check if user is admin (customize based on your auth setup)
+    function isAdmin() {
+      return isAuthenticated() && 
+             (request.auth.token.admin == true || 
+              request.auth.token.email in ['admin@example.com']);
+    }
+    
     // ========================================
     // Seating Layouts Collection
     // ========================================
     match /seatingLayouts/{layoutId} {
-      // Allow read for everyone (for public view)
-      allow read: if true;
+      // Only authenticated users can read
+      allow read: if isAuthenticated();
       
       // Only authenticated users can create, update, delete
       allow create, update, delete: if isAuthenticated();
@@ -23,8 +30,8 @@ service cloud.firestore {
     // Guests Collection
     // ========================================
     match /guests/{guestId} {
-      // Allow read for everyone
-      allow read: if true;
+      // Only authenticated users can read
+      allow read: if isAuthenticated();
       
       // Only authenticated users can create, update, delete
       allow create, update, delete: if isAuthenticated();
@@ -34,8 +41,8 @@ service cloud.firestore {
     // Members Collection
     // ========================================
     match /members/{memberId} {
-      // Allow read for everyone
-      allow read: if true;
+      // Only authenticated users can read
+      allow read: if isAuthenticated();
       
       // Only authenticated users can create, update, delete
       allow create, update, delete: if isAuthenticated();
@@ -45,8 +52,8 @@ service cloud.firestore {
     // Events Collection
     // ========================================
     match /events/{eventId} {
-      // Allow read for everyone (including Sunday Services)
-      allow read: if true;
+      // Only authenticated users can read (including Sunday Services)
+      allow read: if isAuthenticated();
       
       // Only authenticated users can create, update, delete
       allow create, update, delete: if isAuthenticated();
@@ -56,30 +63,30 @@ service cloud.firestore {
     // Attendance Collection
     // ========================================
     match /attendance/{attendanceId} {
-      // Allow read for everyone
-      allow read: if true;
+      // Only authenticated users can read
+      allow read: if isAuthenticated();
       
       // Only authenticated users can create, update, delete
       allow create, update, delete: if isAuthenticated();
     }
     
     // ========================================
-    // Layout Templates Collection (NEW)
+    // Layout Templates Collection
     // ========================================
     match /layoutTemplates/{templateId} {
-      // Allow read for everyone
-      allow read: if true;
+      // Only authenticated users can read
+      allow read: if isAuthenticated();
       
       // Only authenticated users can create, update, delete
       allow create, update, delete: if isAuthenticated();
     }
     
     // ========================================
-    // Settings Collection (NEW - Sunday Service Config)
+    // Settings Collection (Sunday Service Config)
     // ========================================
     match /settings/{settingId} {
-      // Allow read for everyone (to see Sunday Service config)
-      allow read: if true;
+      // Only authenticated users can read settings
+      allow read: if isAuthenticated();
       
       // Only authenticated users can update settings
       allow create, update, delete: if isAuthenticated();

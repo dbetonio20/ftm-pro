@@ -1,5 +1,5 @@
-import { Component, OnInit, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, OnInit, signal, PLATFORM_ID, inject } from '@angular/core';
+import { CommonModule, isPlatformBrowser } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { SeatingService } from '../../services/seating.service';
 import { SeatingLayout, Guest, Seat, Event } from '../../models/seat.model';
@@ -201,10 +201,16 @@ export class GuestViewComponent implements OnInit {
   events = signal<Event[]>([]);
   currentEventId = signal<string | null>(null);
   selectedEvent = signal<Event | null>(null);
+  private platformId = inject(PLATFORM_ID);
 
   constructor(private seatingService: SeatingService) {}
 
   ngOnInit() {
+    // Skip initialization during SSR
+    if (!isPlatformBrowser(this.platformId)) {
+      return;
+    }
+    
     this.loadEvents();
   }
 
